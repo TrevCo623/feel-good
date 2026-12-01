@@ -319,8 +319,14 @@
       }
       const key = activeDate.toISOString().split("T")[0];
       const isToday = key === today.toISOString().split("T")[0];
-      // Check for AI-generated prompt override (from pattern detection "Yes")
-      const override = isToday ? await storageGet(`settings:prompt_override_${key}`) : null;
+      // An insight queued with "Explore" becomes the prompt on the next day you
+      // check in (any day after you tapped it), however many days later that is.
+      let override = null;
+      if (isToday) {
+        const q = await storageGet('settings:insight_journal_queued');
+        if (q?.prompt && q.queuedOn && q.queuedOn < key && (!q.usedOn || q.usedOn === key)) override = { prompt: q.prompt };
+        else override = await storageGet(`settings:prompt_override_${key}`); // older dated overrides
+      }
       const prompt = override?.prompt || DAILY_PROMPTS[getDayOfYear(activeDate) % DAILY_PROMPTS.length];
       const dateLabel = isToday ? null : activeDate.toLocaleDateString("en-US", { month: "long", day: "numeric" });
       return { key, prompt, dateLabel };
@@ -1274,7 +1280,7 @@
         const dismissedP = await storageGet('settings:insight_prompt_dismissed');
         if (dismissedP?.prompt) setInsightPromptDismissed(dismissedP.prompt);
         const queued = await storageGet('settings:insight_journal_queued');
-        if (queued?.forDate === tomorrowK) setInsightJournalQueued(true);
+        if ((queued?.prompt && !queued.usedOn) || queued?.forDate === tomorrowK) setInsightJournalQueued(true);
 
         const cachedEntry = await storageGet(`journal:${pKey}`);
         if (cachedEntry) { setSavedEntry(cachedEntry); setJournalEntry(cachedEntry.text || ""); }
@@ -2447,6 +2453,13 @@
                 await storageSet(`journal:${entryDay.key}`, { text: journalText, note: noteText.trim(), prompt: selectedPrompt || dailyPrompt, savedAt: new Date().toISOString(), dateKey: entryDay.key, dateDisplay });
               }
               if (entryDay.key === todayKey) {
+                const q = await storageGet('settings:insight_journal_queued');
+                if (q?.prompt && q.queuedOn && q.queuedOn < todayKey && !q.usedOn) {
+                  await storageSet('settings:insight_journal_queued', { ...q, usedOn: todayKey });
+                  setInsightJournalQueued(false);
+                }
+              }
+              if (entryDay.key === todayKey) {
                 setTodayMoods(moods);
                 setMoodSaved(moods.length > 0);
                 await loadHistoryCalendar(); // keeps today's insight; only fills one in if none exists yet
@@ -2804,7 +2817,7 @@
                     </p>
                     <p style={{ fontFamily: "'Lora', serif", fontSize: 16, color: ink, lineHeight: '26px', margin: 0 }}>{withEmphasis(insight)}</p>
                     {insightJournalQueued ? (
-                      <p style={{ fontFamily: "'DM Mono', monospace", fontSize: 10, color: moss, letterSpacing: "0.12em", textTransform: 'uppercase', margin: '24px 0 0' }}>We'll explore this tomorrow</p>
+                      <p style={{ fontFamily: "'DM Mono', monospace", fontSize: 10, color: moss, letterSpacing: "0.12em", textTransform: 'uppercase', margin: '24px 0 0' }}>We'll explore this at your next check-in</p>
                     ) : insightPromptDismissed && insightPromptDismissed === (insightJournalPrompt || insight) ? null : (<>
                     {insightJournalPrompt && (
                       <>
@@ -2823,13 +2836,12 @@
                                 await storageSet('settings:insight_prompt_dismissed', { prompt: key, at: new Date().toISOString() });
                               }}>Dismiss</button>
                           {<button style={btn} onClick={async () => {
-                                const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
-                                const tKey = tomorrow.toISOString().split('T')[0];
                                 const promptToSave = insightJournalPrompt || (insight ? `Reflecting on this: "${insight.slice(0, 120)}" — what does this mean for you personally?` : null);
-                                if (promptToSave) await storageSet(`settings:prompt_override_${tKey}`, { prompt: promptToSave });
-                                await storageSet('settings:insight_journal_queued', { forDate: tKey });
+                                if (!promptToSave) return;
+                                // Waits for your next check-in day, not a fixed date.
+                                await storageSet('settings:insight_journal_queued', { prompt: promptToSave, queuedOn: getTodayKey() });
                                 setInsightJournalQueued(true);
-                              }}>Explore tomorrow</button>}
+                              }}>Explore</button>}
                         </div>
                       );
                     })()}
