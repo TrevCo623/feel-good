@@ -902,6 +902,16 @@
       );
     }
 
+    // Today's movement commitment (from the check-in's Move step) — Bone tile, like the old Happy Hour card.
+    function MoveCard({ move, style }) {
+      return (
+        <div style={{ background: bone, borderRadius: 16, padding: 20, textAlign: "center", color: ink, ...style }}>
+          <div style={{ fontFamily: "'DM Mono', monospace", fontSize: 10, letterSpacing: "0.12em", textTransform: "uppercase", marginBottom: 12 }}>Today’s movement</div>
+          <p style={{ fontFamily: "'Lora', Georgia, serif", fontSize: 18, fontStyle: "italic", lineHeight: "24px", margin: 0 }}>{move}</p>
+        </div>
+      );
+    }
+
     function CommitmentCard({ commitment, style }) {
       return (
         <div style={{ background: bone, borderRadius: 16, padding: 20, color: ink, textAlign: "center", display: "flex", flexDirection: "column", gap: 14, ...style }}>
@@ -1888,7 +1898,7 @@
         startDate.setDate(startDate.getDate() - 89);
         const startKey = startDate.toISOString().split("T")[0];
 
-        const [jRows, mRows, aRows, iRows, eRows, nRows, rRows, cRows] = await Promise.all([
+        const [jRows, mRows, aRows, iRows, eRows, nRows, rRows, cRows, mvRows] = await Promise.all([
           sbList('journal_entries', 'date_key,body,prompt,saved_at', `date_key=gte.${startKey}`),
           fetch(`${FUNCTIONS_BASE}/moods?select=date_key,emoji,label&date_key=gte.${startKey}`, { headers: { 'Authorization': SB_HEADERS['Authorization'], 'Content-Type': 'application/json' } })
             .then(r => { moodsLoadOkRef.current = r.ok; return r.ok ? r.json() : []; })
@@ -1899,6 +1909,7 @@
           sbList('settings', 'key,value', `key=gte.mood_note_&key=lt.mood_note_z`),
           sbList('settings', 'key,value', `key=gte.mantra_reflection_&key=lt.mantra_reflection_z`),
           sbList('settings', 'key,value', `key=gte.commitment_&key=lt.commitment_z`),
+          sbList('settings', 'key,value', `key=gte.move_&key=lt.move_z`),
         ]);
 
         // All-time moods (no date filter) for Profile / "Your moods" stats.
@@ -1928,6 +1939,7 @@
         const nMap = Object.fromEntries(nRows.map(r => [r.key.replace('mood_note_', ''), r.value || '']));
         const rMap = Object.fromEntries(rRows.map(r => [r.key.replace('mantra_reflection_', ''), r.value || '']));
         const cMap = Object.fromEntries(cRows.map(r => [r.key.replace('commitment_', ''), r.value?.text ? r.value : null]));
+        const mvMap = Object.fromEntries((mvRows || []).map(r => [r.key.replace('move_', ''), r.value?.choice || null]));
 
         const days = [];
         for (let i = 0; i < 90; i++) {
@@ -1957,6 +1969,7 @@
             exercises: eMap[key] || [],
             mantraReflection: typeof rMap[key] === 'string' ? rMap[key] : '',
             commitment: cMap[key] || null,
+            move: mvMap[key] || null,
             hasData: !!(mood || journal || affirmation),
           });
         }
@@ -2395,6 +2408,7 @@
                 </div>
               );
             })()}
+            {day.move && <MoveCard move={day.move} style={{ marginBottom: 14 }} />}
             {day.commitment && <CommitmentCard commitment={day.commitment} style={{ marginBottom: 14 }} />}
             {!day.mood && !day.affirmation && !day.journal && !day.commitment && (
               <p style={{ ...s.dimMono, marginTop: 24 }}>Nothing recorded for this day.</p>
@@ -2481,7 +2495,7 @@
               // stays continuous.
               setExerciseMoods(moods);
               setExerciseDateKey(entryDay.key);
-              setExerciseDotOffset(hasPhysical ? 1 : 0);
+              setExerciseDotOffset(hasPhysical ? 2 : 1); // Exercise is dot 5 (6 with Physical)
               navigate("daily-exercise");
             }}
           />
@@ -2495,7 +2509,7 @@
             moods={exerciseMoods}
             dateKey={exerciseDateKey}
             dotOffset={exerciseDotOffset}
-            onBack={() => { setResumeStep(exerciseDotOffset ? 4 : 3); goBackView(); }}
+            onBack={() => { setResumeStep(3 + exerciseDotOffset); goBackView(); }}
             onDone={async (exerciseId) => {
               if (exerciseId) {
                 const exKey = `settings:exercises_${exerciseDateKey}`;
@@ -2855,7 +2869,8 @@
             const todayHealth = ouraSync?.connected ? composeHealth(ouraSync.days, todayKey) : null;
             const metrics = physicalMetricsFor(todayHealth);
             const commitment = todayHistoryDay?.commitment;
-            if (!affirmation && !metrics && !commitment) return null;
+            const move = moodSaved ? todayHistoryDay?.move : null;
+            if (!affirmation && !metrics && !commitment && !move) return null;
             return (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginBottom: 32, ...anim(0.46) }}>
                 {affirmation && (
@@ -2866,6 +2881,7 @@
               </p>
             </div>
                 )}
+                {move && <MoveCard move={move} />}
                 {commitment && <CommitmentCard commitment={commitment} />}
                 {metrics && (
                   <div style={{ ...s.physicalCardRow, marginBottom: 0 }}>
@@ -4179,14 +4195,22 @@
       // prompt) → Physical (Oura only) → Mantra → Exercise. Journal comes
       // before Physical so the Physical AI read can use the note. The
       // Exercise step is its own view (DailyExerciseView) but shares the dots.
-      // Past-day entries are just Mood → Journal; Save on Journal saves and
-      // goes back (no Physical, Mantra or Exercise).
+      // Today: Mood → Journal → Mantra → Physical (Oura only) → Move → Exercise.
+      // Past-day entries are just Mood → Journal; Save on Journal saves and goes back.
       const isTodayEntry = day.key === getTodayKey();
-      const TOTAL = isTodayEntry ? (hasPhysical ? 5 : 4) : 2;
       const journalStep = 2;
-      const physicalStep = hasPhysical ? 3 : -1;
-      const affirmationStep = hasPhysical ? 4 : 3;
-      const lastStep = isTodayEntry ? affirmationStep : journalStep;
+      const affirmationStep = 3;
+      const physicalStep = hasPhysical ? 4 : -1;
+      const moveStep = hasPhysical ? 5 : 4;
+      const TOTAL = isTodayEntry ? moveStep + 1 : 2; // + Exercise (its own view)
+      const lastStep = isTodayEntry ? moveStep : journalStep;
+      const [chosenMantra, setChosenMantra] = useS(null);
+      const [moveChoice, setMoveChoice] = useS(null);
+      useE(() => {
+        let cancelled = false;
+        storageGet(`settings:move_${day.key}`).then(v => { if (!cancelled && v?.choice) setMoveChoice(v.choice); }).catch(() => {});
+        return () => { cancelled = true; };
+      }, [day.key]);
 
       // Keep resolvedAff in sync with live prop changes (refresh / rate /
       // choose all flow back through the `affirmation` prop).
@@ -4224,7 +4248,7 @@
       // Generated once the user reaches the Physical step (after Journal), so
       // it can read their moods + "what's behind it" note and (when it's
       // obvious) separate what's coming from their head vs. their body.
-      const physicalReady = hasPhysical && step >= physicalStep;
+      const physicalReady = hasPhysical && step > journalStep; // starts during the Mantra step, so it's ready on arrival
       const moodLabelsForAI = entryMoods.map(m => m.label);
       const noteForAI = note.trim();
       const ctxHash = (() => { const str = moodLabelsForAI.join(',') + '|' + noteForAI; let h = 0; for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) | 0; return (h >>> 0).toString(36); })();
@@ -4325,6 +4349,7 @@
       async function handleSave(chosenMantra) {
         setSaving(true);
         if (chosenMantra && chosenMantra.text && onPickMantra) await onPickMantra(day.key, chosenMantra);
+        if (isTodayEntry && moveChoice) await storageSet(`settings:move_${day.key}`, { choice: moveChoice, readiness: health?.readiness_score ?? null, savedAt: new Date().toISOString() });
         await onSaved(entryMoods, journalText, note, journalPrompt, hasPhysical);
         setSaving(false);
       }
@@ -4366,7 +4391,7 @@
 
       const nextBtn = (opts = {}) => (
         <button
-          onClick={opts.onPress || (step < lastStep ? () => setStep(prev => prev + 1) : () => handleSave())}
+          onClick={opts.onPress || (step < lastStep ? () => setStep(prev => prev + 1) : () => handleSave(chosenMantra))}
           disabled={opts.disabled || saving}
           style={{ width: "100%", background: opts.ghost ? "transparent" : ink, color: opts.ghost ? ink : cream, border: opts.ghost ? `1px solid ${ink}` : "none", boxSizing: "border-box", borderRadius: 14, padding: opts.ghost ? "15px 0" : "16px 0", fontFamily: "'DM Mono', monospace", fontSize: 13, letterSpacing: "0.05em", cursor: (opts.disabled || saving) ? "default" : "pointer", marginTop: opts.marginTop ?? 28, marginBottom: 8, opacity: (opts.disabled || saving) ? 0.4 : 1, transition: "opacity 0.2s" }}>
           {opts.label || (saving ? "Saving..." : (!isTodayEntry && step === lastStep ? "Save" : "Next"))}
@@ -4447,7 +4472,7 @@
         </Shell>
       );
 
-      // ── Step 3 (only when hasPhysical): Physical state ─────────────────
+      // ── Step 4 (only when hasPhysical): Physical state ─────────────────
       // Card-based layout per Figma node 182:1420 — Activity/Sleep/Readiness
       // cards with 3-tier ink/moss/rust pills, plus an AI-generated headline
       // (overarching mindset for the day) and narrative paragraph (explains
@@ -4543,9 +4568,40 @@
         );
       }
 
-      // ── Step: Mantra (final step) ──────────────────────────────────
+      // ── Step: Move — commit to moving your body, in line with readiness ──
+      if (isTodayEntry && step >= moveStep) {
+        const band = health?.readiness_score != null ? readinessBand(health.readiness_score).label : null;
+        const suggested = band === "Low" ? ["Rest day", "Take a walk"] : band === "Good" ? ["Take a walk", "Push-ups", "Lift weights"] : band === "Great" ? ["Go for a run", "Go for a hike", "Lift weights"] : [];
+        const sub = band === "Low" ? "Your readiness is low today — go easy on yourself."
+          : band === "Good" ? "Your readiness is good — a moderate session fits well."
+          : band === "Great" ? "Your readiness is great — a good day to push a little."
+          : "Pick one thing you’ll do for your body today.";
+        return (
+          <Shell key="checkin-move">
+            {topBar}
+            {stepLabel("Move your body")}
+            <h2 style={{ fontFamily: "'Lora', Georgia, serif", fontSize: 26, fontWeight: 400, fontStyle: "italic", color: ink, lineHeight: 1.3, margin: "0 0 10px", textAlign: "center" }}>How will you move today?</h2>
+            <p style={{ fontFamily: "'Lora', Georgia, serif", fontSize: 15, color: moss, lineHeight: 1.5, margin: "0 0 24px", textAlign: "center" }}>{sub}</p>
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              {MOVE_OPTIONS.map(opt => {
+                const on = moveChoice === opt, rec = suggested.includes(opt);
+                return (
+                  <button key={opt} onClick={() => setMoveChoice(opt)}
+                    style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", textAlign: "left", background: on ? ink : bone, border: "none", borderRadius: 12, padding: "16px 18px", fontFamily: "'Lora', Georgia, serif", fontSize: 16, color: on ? cream : ink, cursor: "pointer" }}>
+                    <span>{on ? "✓  " : ""}{opt}</span>
+                    {rec && <span style={{ fontFamily: "'DM Mono', monospace", fontSize: 9, letterSpacing: "0.12em", textTransform: "uppercase", color: on ? sage : moss }}>Suggested</span>}
+                  </button>
+                );
+              })}
+            </div>
+            {nextBtn({ disabled: !moveChoice })}
+          </Shell>
+        );
+      }
+
+      // ── Step 3: Mantra ──────────────────────────────────────────────
       // Pick from your own set → run-through → back to a mantra card. See
-      // MantraStepView. Continue on its last screen saves the check-in.
+      // MantraStepView. Continue on its last screen moves on to the next step.
       if (showEditSet) return (
         <EditMantrasView items={mantraSet || []} practicedFor={mantraPracticedFor}
           aiOn={mantraAI} onToggleAI={onToggleMantraAI} isLiked={isMantraLiked} onToggleLike={onToggleMantraLike}
@@ -4554,13 +4610,15 @@
       const dayAffInSet = storedDayAff && (mantraSet || []).some(m => normMantra(m.text) === normMantra(storedDayAff.text)) ? storedDayAff : null;
       return (
         <Shell key="checkin-5">
-          <MantraStepView items={mantraSet || []} practicedFor={mantraPracticedFor} initial={dayAffInSet} suggestion={mantraSuggestion}
+          <MantraStepView items={mantraSet || []} practicedFor={mantraPracticedFor} initial={chosenMantra || dayAffInSet} suggestion={mantraSuggestion}
             isLiked={isMantraLiked} onToggleLike={onToggleMantraLike}
             isToday={day.key === getTodayKey()} topBar={topBar} dotsEl={dotsEl} stepLabel={stepLabel} saving={saving}
-            onComplete={(m) => handleSave(m)} onEditSet={() => setShowEditSet(true)} requestLine={requestMantraLine} />
+            onComplete={(m) => { setChosenMantra(m); setStep(physicalStep > 0 ? physicalStep : moveStep); }} onEditSet={() => setShowEditSet(true)} requestLine={requestMantraLine} />
         </Shell>
       );
     }
+
+    const MOVE_OPTIONS = ["Rest day", "Take a walk", "Push-ups", "Lift weights", "Go for a run", "Go for a hike"];
 
     function DailyExerciseView({ moods, dateKey, onDone, onBack, dotOffset = 0 }) {
       const { useState: useS } = React;
