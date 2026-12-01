@@ -3699,7 +3699,19 @@
       useE(() => {
         if (!fullScreen) return;
         const prev = document.body.style.overflow; document.body.style.overflow = "hidden";
-        return () => { document.body.style.overflow = prev; };
+        // While the green run-through fills the screen, make the page background
+        // and status-bar tint green too, so iOS doesn't show a pale blur at the top.
+        const meta = document.querySelector('meta[name="theme-color"]');
+        const prevBg = [document.documentElement.style.backgroundColor, document.body.style.backgroundColor, meta && meta.getAttribute('content')];
+        document.documentElement.style.backgroundColor = ink;
+        document.body.style.backgroundColor = ink;
+        if (meta) meta.setAttribute('content', ink);
+        return () => {
+          document.body.style.overflow = prev;
+          document.documentElement.style.backgroundColor = prevBg[0];
+          document.body.style.backgroundColor = prevBg[1];
+          if (meta && prevBg[2]) meta.setAttribute('content', prevBg[2]);
+        };
       }, [fullScreen]);
 
       // Deck order: the day's existing mantra (when editing) or today's
