@@ -2935,7 +2935,7 @@
     // Page background + iOS status-bar tint. A full-screen overlay (the mantra
     // run-through) sets window.__fgBgOverride, which wins over the page's own colour.
     // Shown at the bottom of Profile, so it's easy to tell which version the phone is running.
-    const APP_VERSION = "Dec 4 · move-step";
+    const APP_VERSION = "Dec 4 · mantra-skip";
 
     function applyPageBg() {
       const bg = window.__fgBgOverride || window.__fgShellBg || cream;
@@ -3726,7 +3726,7 @@
     // on the done card grows it again; ← back on the intro shrinks back.
     // library = the profile's Mantras page: same deck + run-through, but each
     // card has its own Practice button and finishing shrinks back into the deck.
-    function MantraStepView({ items, practicedFor, initial, suggestion, isToday, topBar, dotsEl, stepLabel, saving, onComplete, onEditSet, requestLine, library, onBack, onPracticed, isLiked = () => false, onToggleLike }) {
+    function MantraStepView({ items, practicedFor, initial, suggestion, isToday, topBar, dotsEl, stepLabel, saving, onComplete, onEditSet, requestLine, library, onBack, onPracticed, isLiked = () => false, onToggleLike, onSkip }) {
       const { useState: useS, useEffect: useE, useRef: useR, useMemo: useM } = React;
       const [phase, setPhase] = useS("pick");
       const [index, setIndex] = useS(0);
@@ -3981,7 +3981,9 @@
             <button onClick={growFromPick} disabled={!current || phase !== "pick"}
               style={{ width: "100%", background: ink, color: cream, border: "none", borderRadius: 14, padding: "16px 0", fontFamily: "'DM Mono', monospace", fontSize: 13, letterSpacing: "0.05em", cursor: "pointer", opacity: current ? 1 : 0.4 }}>Begin</button>
             <div style={{ textAlign: "center", marginTop: 20 }}>
-              <button onClick={onEditSet} style={{ background: "none", border: "none", fontFamily: "'DM Mono', monospace", fontSize: 12, color: ink, cursor: "pointer" }}>Edit my mantras</button>
+              {onSkip
+                ? <button onClick={onSkip} style={{ background: "none", border: "none", fontFamily: "'DM Mono', monospace", fontSize: 12, color: ink, cursor: "pointer" }}>Skip</button>
+                : <button onClick={onEditSet} style={{ background: "none", border: "none", fontFamily: "'DM Mono', monospace", fontSize: 12, color: ink, cursor: "pointer" }}>Edit my mantras</button>}
             </div>
           </div>
           {overlay}
@@ -4680,7 +4682,9 @@
           <MantraStepView items={mantraSet || []} practicedFor={mantraPracticedFor} initial={chosenMantra || dayAffInSet} suggestion={mantraSuggestion}
             isLiked={isMantraLiked} onToggleLike={onToggleMantraLike}
             isToday={day.key === getTodayKey()} topBar={topBar} dotsEl={dotsEl} stepLabel={stepLabel} saving={saving}
-            onComplete={(m) => { setChosenMantra(m); setStep(physicalStep > 0 ? physicalStep : moveStep); }} onEditSet={() => setShowEditSet(true)} requestLine={requestMantraLine} />
+            onComplete={(m) => { setChosenMantra(m); setStep(physicalStep > 0 ? physicalStep : moveStep); }}
+            onSkip={storedDayAff && day.key === getTodayKey() ? () => { setChosenMantra(null); setStep(physicalStep > 0 ? physicalStep : moveStep); } : undefined}
+            onEditSet={() => setShowEditSet(true)} requestLine={requestMantraLine} />
         </Shell>
       );
     }
