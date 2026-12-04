@@ -2932,16 +2932,26 @@
     }
 
     // ─── Sub-components ───────────────────────────────────────────────
+    // Page background + iOS status-bar tint. A full-screen overlay (the mantra
+    // run-through) sets window.__fgBgOverride, which wins over the page's own colour.
+    // Shown at the bottom of Profile, so it's easy to tell which version the phone is running.
+    const APP_VERSION = "Dec 4 · move-step";
+
+    function applyPageBg() {
+      const bg = window.__fgBgOverride || window.__fgShellBg || cream;
+      if (document.documentElement.style.backgroundColor !== bg) document.documentElement.style.backgroundColor = bg;
+      if (document.body.style.backgroundColor !== bg) document.body.style.backgroundColor = bg;
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta && meta.getAttribute('content') !== bg) meta.setAttribute('content', bg);
+    }
+
     function Shell({ children, background, glow }) {
       // iOS tints the status-bar area from the page's own background (html/body),
       // not from this div — so a dark page (Profile) got a pale cream fade at the
       // top. Keep html/body and theme-color matched to whichever page is showing.
       useEffect(() => {
-        const bg = background || cream;
-        document.documentElement.style.backgroundColor = bg;
-        document.body.style.backgroundColor = bg;
-        const meta = document.querySelector('meta[name="theme-color"]');
-        if (meta) meta.setAttribute('content', bg);
+        window.__fgShellBg = background || cream;
+        applyPageBg();
       }, [background]);
       useEffect(() => {
         // Scroll to top — fire immediately and again to beat sparkline scrollLeft
@@ -3748,18 +3758,11 @@
         const prev = document.body.style.overflow; document.body.style.overflow = "hidden";
         // While the green run-through fills the screen, make the page background
         // and status-bar tint green too, so iOS doesn't show a pale blur at the top.
-        const meta = document.querySelector('meta[name="theme-color"]');
-        const prevBg = [document.documentElement.style.backgroundColor, document.body.style.backgroundColor, meta && meta.getAttribute('content')];
-        document.documentElement.style.backgroundColor = ink;
-        document.body.style.backgroundColor = ink;
-        if (meta) meta.setAttribute('content', ink);
-        return () => {
-          document.body.style.overflow = prev;
-          document.documentElement.style.backgroundColor = prevBg[0];
-          document.body.style.backgroundColor = prevBg[1];
-          if (meta && prevBg[2]) meta.setAttribute('content', prevBg[2]);
-        };
+        window.__fgBgOverride = ink; applyPageBg();
+        return () => { document.body.style.overflow = prev; window.__fgBgOverride = null; applyPageBg(); };
       }, [fullScreen]);
+      // Re-assert it on every render while full screen, in case anything else reset it.
+      React.useLayoutEffect(() => { if (fullScreen) { window.__fgBgOverride = ink; applyPageBg(); } });
 
       // Deck order: the day's existing mantra (when editing) or today's
       // suggestion goes first. Frozen once the user starts swiping so a
@@ -5781,6 +5784,7 @@
                 Sign out
               </button>
             </div>
+            <div style={{ marginTop: 14, fontFamily: "'DM Mono', monospace", fontSize: 9, color: shale, opacity: 0.6 }}>Version {APP_VERSION}</div>
           </div>
         </div>
         </Shell>
