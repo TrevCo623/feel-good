@@ -902,12 +902,12 @@
       );
     }
 
-    // Today's movement commitment (from the check-in's Move step) — Bone tile, like the old Happy Hour card.
+    // Today's movement commitment (from the check-in's Move step) — Rust tile, Sunkist eyebrow.
     function MoveCard({ move, style }) {
       return (
-        <div style={{ background: bone, borderRadius: 16, padding: 20, textAlign: "center", color: ink, ...style }}>
-          <div style={{ fontFamily: "'DM Mono', monospace", fontSize: 10, letterSpacing: "0.12em", textTransform: "uppercase", marginBottom: 12 }}>Today’s movement</div>
-          <p style={{ fontFamily: "'Lora', Georgia, serif", fontSize: 18, fontStyle: "italic", lineHeight: "24px", margin: 0 }}>{move}</p>
+        <div style={{ background: rust, borderRadius: 16, padding: 20, textAlign: "center", ...style }}>
+          <div style={{ fontFamily: "'DM Mono', monospace", fontSize: 10, letterSpacing: "0.12em", textTransform: "uppercase", color: tangerine, marginBottom: 12 }}>Today’s movement</div>
+          <p style={{ fontFamily: "'Lora', Georgia, serif", fontSize: 18, fontStyle: "italic", lineHeight: "24px", color: "#fff", margin: 0 }}>{move}</p>
         </div>
       );
     }
@@ -1175,19 +1175,37 @@
       // Consolidating to one in-flight call also avoids two near-simultaneous
       // calls racing to refresh the same single-use Oura refresh token.
       const [ouraSync, setOuraSync] = useState(null); // null = not pulled yet this session
-      const ouraSyncInFlightRef = React.useRef(false);
+      const ouraSyncInFlightRef = React.useRef(null);
+      const ouraBackfillRef = React.useRef(false);
       useEffect(() => { if (authUser && view === "home" && !ouraSync) pullOura(); }, [authUser, view, ouraSync]);
+      // Returns a promise so the check-in can show "retrying" while it runs.
       function pullOura() {
-        if (ouraSyncInFlightRef.current) return;
-        ouraSyncInFlightRef.current = true;
-        fetch(FUNCTIONS_BASE + '/oura-sync', { headers: { Authorization: SB_HEADERS['Authorization'] } })
-          .then(r => r.ok ? r.json() : { connected: false, sync_error: r.ok ? null : `oura-sync returned ${r.status}` })
+        if (ouraSyncInFlightRef.current) return ouraSyncInFlightRef.current;
+        const knownConnected = (() => { try { return localStorage.getItem('fg_oura_connected') === '1'; } catch { return false; } })();
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 25000);
+        const p = fetch(FUNCTIONS_BASE + '/oura-sync', { headers: { Authorization: SB_HEADERS['Authorization'] }, signal: ctrl.signal })
+          .then(r => r.ok ? r.json() : { connected: null, sync_error: `oura-sync returned ${r.status}` })
           .then(data => {
             if (data.sync_error) console.error('Oura sync failed:', data.sync_error);
-            setOuraSync({ connected: !!data.connected, days: Array.isArray(data.days) ? data.days : [], syncError: data.sync_error || null });
+            setOuraSync(prev => ({
+              connected: data.connected == null ? (prev?.connected ?? knownConnected) : !!data.connected,
+              days: Array.isArray(data.days) && data.days.length ? data.days : (data.sync_error ? (prev?.days || []) : []),
+              syncError: data.sync_error || null,
+            }));
+            // Older history comes in separately so the check-in never waits on it.
+            if (data.connected && !data.sync_error && !ouraBackfillRef.current) {
+              ouraBackfillRef.current = true;
+              fetch(FUNCTIONS_BASE + '/oura-sync?backfill=1', { headers: { Authorization: SB_HEADERS['Authorization'] } })
+                .then(r => r.ok ? r.json() : null)
+                .then(d => { if (d && Array.isArray(d.days) && d.days.length) setOuraSync(prev => prev ? { ...prev, days: d.days } : prev); })
+                .catch(() => {});
+            }
           })
-          .catch((err) => setOuraSync({ connected: false, days: [], syncError: `Couldn't reach the sync service (${err.message})` }))
-          .finally(() => { ouraSyncInFlightRef.current = false; });
+          .catch((err) => setOuraSync(prev => ({ connected: prev?.connected ?? knownConnected, days: prev?.days || [], syncError: err.name === 'AbortError' ? 'timeout' : `network: ${err.message}` })))
+          .finally(() => { clearTimeout(timer); ouraSyncInFlightRef.current = null; });
+        ouraSyncInFlightRef.current = p;
+        return p;
       }
 
       // Home ↔ Profile transition — confirmed sandbox behavior, wired up for
@@ -2437,6 +2455,7 @@
             initialNote={entryDay.journal?.note || ""}
             initialJournal={entryDay.journal?.text || ""}
             ouraSync={ouraSync}
+            onPullOura={pullOura}
             onBack={goBackView}
             onOpenTool={openTool}
             affirmation={affirmation}
@@ -4181,7 +4200,17 @@
         if (!ouraSync) { onPullOura && onPullOura(); return; }
         setOuraConnected(ouraSync.connected);
         setHealth(composeHealth(ouraSync.days, day.key));
+        try { localStorage.setItem('fg_oura_connected', ouraSync.connected ? '1' : '0'); } catch {}
       }, [ouraSync, day.key]);
+      // Until this session's sync answers, assume Oura is connected if it was last time,
+      // so the Physical step doesn't get skipped just because the sync is slow.
+      const [knownOura] = useS(() => { try { return localStorage.getItem('fg_oura_connected') === '1'; } catch { return false; } });
+      const [syncRetrying, setSyncRetrying] = useS(false);
+      const [slowSync, setSlowSync] = useS(false);
+      async function retrySync() {
+        setSyncRetrying(true); setSlowSync(false);
+        try { await (onPullOura && onPullOura()); } finally { setSyncRetrying(false); }
+      }
 
       // Physical step exists in the flow whenever Oura is connected — with
       // or without a synced data row for today. When connected but no data
@@ -4190,7 +4219,7 @@
       // loading (ouraConnected === null) we don't insert the step, so the
       // dot count/step order never flickers once it resolves.
       // Past-day entries skip Physical (and Mantra/Exercise) — Mood → Journal.
-      const hasPhysical = ouraConnected === true && day.key === getTodayKey();
+      const hasPhysical = (ouraConnected === true || (ouraConnected === null && knownOura)) && day.key === getTodayKey();
       // Flow: Mood → Journal ("What's behind these feelings?" + optional
       // prompt) → Physical (Oura only) → Mantra → Exercise. Journal comes
       // before Physical so the Physical AI read can use the note. The
@@ -4245,6 +4274,8 @@
       // step. Cached per health-data-day (settings:physical_{date}) so it's
       // generated once and reused for the rest of that day.
       const [physicalContent, setPhysicalContent] = useS(null);
+      const [aiStatus, setAiStatus] = useS('idle'); // idle | loading | ready | error
+      const [aiTry, setAiTry] = useS(0);
       // Generated once the user reaches the Physical step (after Journal), so
       // it can read their moods + "what's behind it" note and (when it's
       // obvious) separate what's coming from their head vs. their body.
@@ -4255,7 +4286,7 @@
       useE(() => {
         if (!health || !physicalReady) return;
         let cancelled = false;
-        setPhysicalContent(null);
+        setPhysicalContent(null); setAiStatus('loading');
         (async () => {
           const have = ['readiness_score', 'sleep_hours', 'active_calories'].map(k => health[k] != null ? 1 : 0).join('');
           const pills = {
@@ -4265,30 +4296,41 @@
           };
           const cacheKey = `settings:physical_v4_${health.date}_${have}_${pills.activity}${pills.sleep}${pills.readiness}_${ctxHash}`;
           const cached = await storageGet(cacheKey);
-          if (cached?.headline && cached?.summary) {
-            if (!cancelled) setPhysicalContent(cached);
-            return;
-          }
-          const raw = await callClaude('physical_state', {
-            date: health.date,
-            activeCalories: health.active_calories ?? null,
-            steps: health.steps ?? null,
-            sleepHours: health.sleep_hours ?? null,
-            sleepEfficiency: health.sleep_efficiency ?? null,
-            readinessScore: health.readiness_score ?? null,
-            pills,
-            moods: moodLabelsForAI,
-            note: noteForAI,
-          });
-          if (!raw) return;
-          const [headline, summary] = raw.split('|||').map(part => part.trim());
-          if (!headline || !summary) return;
-          const result = { headline, summary, generatedAt: new Date().toISOString() };
-          if (!cancelled) setPhysicalContent(result);
+          if (cancelled) return;
+          if (cached?.headline && cached?.summary) { setPhysicalContent(cached); setAiStatus('ready'); return; }
+          // One quiet retry, and give up after 20s a try, so it can't spin forever.
+          const ask = () => Promise.race([
+            callClaude('physical_state', {
+              date: health.date,
+              activeCalories: health.active_calories ?? null,
+              steps: health.steps ?? null,
+              sleepHours: health.sleep_hours ?? null,
+              sleepEfficiency: health.sleep_efficiency ?? null,
+              readinessScore: health.readiness_score ?? null,
+              pills, moods: moodLabelsForAI, note: noteForAI,
+            }),
+            new Promise(r => setTimeout(() => r(null), 20000)),
+          ]);
+          const parse = (raw) => {
+            if (!raw) return null;
+            const [headline, summary] = raw.split('|||').map(part => part.trim());
+            return headline && summary ? { headline, summary, generatedAt: new Date().toISOString() } : null;
+          };
+          let result = parse(await ask());
+          if (!result && !cancelled) result = parse(await ask());
+          if (cancelled) return;
+          if (!result) { setAiStatus('error'); return; }
+          setPhysicalContent(result); setAiStatus('ready');
           await storageSet(cacheKey, result);
         })();
         return () => { cancelled = true; };
-      }, [health && health.date, physicalReady, ctxHash]);
+      }, [health && health.date, physicalReady, ctxHash, aiTry]);
+      // On the Physical page with no sync answer after 15s → offer a retry.
+      useE(() => {
+        if (step !== physicalStep || ouraSync) { setSlowSync(false); return; }
+        const t = setTimeout(() => setSlowSync(true), 15000);
+        return () => clearTimeout(t);
+      }, [step, physicalStep, !!ouraSync]);
 
       // Mantra step AI — once the Journal is behind them, one short call picks
       // which of their mantras fits today (goes first in the deck) and writes
@@ -4478,15 +4520,48 @@
       // (overarching mindset for the day) and narrative paragraph (explains
       // the scores, translates them into how the user might feel, then
       // suggests what to do about it) — see physicalContent effect above.
-      if (hasPhysical && step === physicalStep) return (
-        <Shell key="checkin-physical">
-          {topBar}
-          {stepLabel("Your Physical State")}
-          {health ? (
+      if (hasPhysical && step === physicalStep) {
+        const h2 = { fontFamily: "'Lora', Georgia, serif", fontSize: 26, fontWeight: 400, fontStyle: "italic", color: ink, lineHeight: 1.3, margin: "0 0 20px", textAlign: "center" };
+        const retryBtn = (label, fn, busy) => (
+          <button onClick={fn} disabled={busy}
+            style={{ marginTop: 14, background: "none", border: `1px solid ${ink}`, borderRadius: 999, padding: "9px 22px", fontFamily: "'DM Mono', monospace", fontSize: 11, color: ink, cursor: busy ? "default" : "pointer", opacity: busy ? 0.5 : 1 }}>
+            {busy ? "Trying again…" : label}
+          </button>
+        );
+        const statusBox = (msg, action) => (
+          <div style={{ background: bone, borderRadius: 14, padding: "18px 20px", textAlign: "center" }}>
+            <p style={{ fontFamily: "'Lora', Georgia, serif", fontSize: 15, lineHeight: "24px", color: ink, margin: 0 }}>{msg}</p>
+            {action}
+          </div>
+        );
+        // Newest day Oura actually has readiness for — flag it if it isn't today.
+        const todayK = getTodayKey();
+        const latest = [...(ouraSync?.days || [])].filter(d => d.readiness_score != null && d.date <= todayK).map(d => d.date).sort().pop();
+        const staleLabel = latest && latest < todayK ? new Date(latest + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }) : null;
+        let body;
+        if (!health && (!ouraSync || syncRetrying)) {
+          body = (
             <>
-              <h2 style={{ fontFamily: "'Lora', Georgia, serif", fontSize: 26, fontWeight: 400, fontStyle: "italic", color: ink, lineHeight: 1.3, margin: "0 0 20px", textAlign: "center" }}>
-                {physicalContent?.headline || "Reading your data…"}
-              </h2>
+              <h2 style={h2}>Checking in with your Oura Ring…</h2>
+              {statusBox(slowSync ? "This is taking longer than usual — Oura can be slow to respond." : "Getting last night’s sleep and yesterday’s activity.",
+                slowSync ? retryBtn("Try again", retrySync, syncRetrying) : null)}
+            </>
+          );
+        } else if (!health) {
+          const failed = !!ouraSync?.syncError;
+          body = (
+            <>
+              <h2 style={h2}>{failed ? "Couldn’t reach Oura" : "No data from last night yet"}</h2>
+              {statusBox(failed
+                ? (ouraSync.syncError === 'timeout' ? "Oura took too long to answer. It’s usually a hiccup — give it another try." : "We couldn’t get your latest data from Oura. It’s usually a hiccup — give it another try.")
+                : "Oura doesn’t have anything from last night yet. Your ring may not have synced — open the Oura app for a moment, then try again.",
+                retryBtn("Try again", retrySync, syncRetrying))}
+            </>
+          );
+        } else {
+          body = (
+            <>
+              <h2 style={h2}>{physicalContent?.headline || (aiStatus === 'error' ? "Here’s your body today" : "Reading your data…")}</h2>
               {physicalMetrics && (
                 <div style={s.physicalCardRow}>
                   {physicalMetrics.map(m => (
@@ -4499,40 +4574,29 @@
                   ))}
                 </div>
               )}
-              <p style={s.physicalNarrative}>
-                {physicalContent?.summary || "Pulling in your activity, sleep, and readiness from yesterday…"}
-              </p>
+              {staleLabel && (
+                <p style={{ fontFamily: "'DM Mono', monospace", fontSize: 10, color: moss, lineHeight: 1.6, textAlign: "center", margin: "0 0 16px" }}>
+                  These are from {staleLabel}, the newest Oura has.{" "}
+                  <button onClick={retrySync} disabled={syncRetrying} style={{ background: "none", border: "none", padding: 0, fontFamily: "'DM Mono', monospace", fontSize: 10, color: ink, textDecoration: "underline", cursor: "pointer" }}>{syncRetrying ? "Refreshing…" : "Refresh"}</button>
+                </p>
+              )}
+              {physicalContent?.summary
+                ? <p style={s.physicalNarrative}>{physicalContent.summary}</p>
+                : aiStatus === 'error'
+                  ? statusBox("We couldn’t write your summary just now — your numbers above are up to date.", retryBtn("Try again", () => setAiTry(t => t + 1), false))
+                  : <p style={{ ...s.physicalNarrative, color: moss }}>Writing your summary…</p>}
             </>
-          ) : (
-            // Connected, but nothing's synced for today yet. Two different
-            // situations look the same to a naive check (health === null),
-            // so tell them apart: ouraSync.syncError means the pull itself
-            // blew up (bad/expired token, Oura API error, Supabase error —
-            // oura-sync still reports connected:true in this case so a
-            // transient hiccup never flips the connection off, but that
-            // means this is the only place the real reason surfaces). No
-            // syncError just means Oura's cloud genuinely has nothing yet
-            // (ring dead, out of Bluetooth range, hasn't uploaded).
-            <div style={{ textAlign: "center", padding: "24px 0 8px" }}>
-              <div style={{ marginBottom: 16, display: "flex", justifyContent: "center" }}>
-                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" style={{ color: moss }}>
-                  <circle cx="12" cy="12" r="8" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
-                  <line x1="5.5" y1="18.5" x2="18.5" y2="5.5" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
-                </svg>
-              </div>
-              <h2 style={{ fontFamily: "'Lora', Georgia, serif", fontSize: 22, fontWeight: 400, fontStyle: "italic", color: ink, lineHeight: 1.3, margin: "0 0 12px" }}>
-                {ouraSync?.syncError ? "Oura sync failed" : "No data available today"}
-              </h2>
-              <p style={{ ...s.physicalNarrative, textAlign: "center", color: moss, opacity: 0.8 }}>
-                {ouraSync?.syncError
-                  ? `We tried to pull your Oura data and it didn't go through: ${ouraSync.syncError}. It'll try again next time.`
-                  : "We didn't get a reading from your Oura Ring for today — it may not have synced yet, or wasn't worn. Once it uploads, you'll see it here."}
-              </p>
-            </div>
-          )}
-          {nextBtn()}
-        </Shell>
-      );
+          );
+        }
+        return (
+          <Shell key="checkin-physical">
+            {topBar}
+            {stepLabel("Your Physical State")}
+            {body}
+            {nextBtn()}
+          </Shell>
+        );
+      }
 
       // ── Step 2: Journal ─────────────────────────────────────────────
       // Figma 104:1286 — "What's behind these feelings?" (showing the moods
