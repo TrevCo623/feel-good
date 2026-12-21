@@ -73,9 +73,16 @@
     const cream = "#FFFFFF", ink = "#12261A", moss = "#5A655C", sage = "#C3CFC0", bone = "#F2F4F0", sand = "#E6EAE3", shale = "#C3CFC0", darkCard = "#12261A";
     const pine = "#2B4032", line = "#D5DBD2", matcha = "#B8C98E", matchaSoft = "#D3E4AC", mossTint = "#D8E3CF", rust = "#F0835A", coralSoft = "#FBD3C2", tangerine = matcha, errorText = "#A8401F";
     const SANS = "'Host Grotesk', -apple-system, system-ui, sans-serif", READ = "'Newsreader', Georgia, serif";
-    // Brightest a little way down the right edge and dark at the very top, so it
-    // melts into Safari's solid status bar instead of being cut off by it.
-    const GLOW = "linear-gradient(to bottom, #12261A 0, rgba(18,38,26,0.93) 8px, rgba(18,38,26,0.72) 24px, rgba(18,38,26,0.42) 46px, rgba(18,38,26,0.16) 72px, rgba(18,38,26,0) 104px), radial-gradient(118% 92% at 104% 8%, rgba(169,187,132,0.95) 0%, rgba(152,170,121,0.74) 16%, rgba(124,143,101,0.46) 36%, rgba(90,108,76,0.2) 62%, rgba(18,38,26,0) 100%)";
+    // Soft, broad glow matched to Figma. Safari paints a solid bar behind the clock,
+    // so this fades in from plain Forest over a long, eased stretch: no edge at the
+    // top, and no hot spot on the right.
+    const GLOW = (() => {
+      const N = 16, ease = (t) => t * t * t * (t * (6 * t - 15) + 10), stops = (f) => Array.from({ length: N + 1 }, (_, k) => f(k / N)).join(", ");
+      const fade = stops(t => `rgba(18,38,26,${(1 - Math.pow(ease(t), 0.55)).toFixed(3)}) ${(120 * t).toFixed(1)}px`);
+      const tail = Math.exp(-3.6);
+      const glow = stops(t => `rgba(150,166,120,${(0.7 * (Math.exp(-3.6 * t * t) - tail) / (1 - tail)).toFixed(3)}) ${(100 * t).toFixed(1)}%`);
+      return `linear-gradient(to bottom, ${fade}), radial-gradient(130% 380px at 106% 30px, ${glow})`;
+    })();
     const ty = {
       title: { fontFamily: SANS, fontSize: 34, lineHeight: "38px", fontWeight: 400, letterSpacing: "-0.035em", margin: 0 },
       heading: { fontFamily: SANS, fontSize: 24, lineHeight: "30px", fontWeight: 400, letterSpacing: "-0.02em", margin: 0 },
@@ -2337,8 +2344,8 @@
           : ouraRow && (ouraRow.active_calories != null || ouraRow.sleep_hours != null || ouraRow.readiness_score != null) ? physicalMetricsFor(ouraRow) : null;
         const nothing = !day.mood && !day.affirmation && !day.journal && !day.commitment;
         return (
-          <Shell key={view} background={ink} glow={360} flush>
-            <Head dark onBack={goBackView} right={day.mood ? <Pill tone="ink" onClick={editDay}>Edit entry</Pill> : null} />
+          <Shell key={view} background={ink} glow={420} flush>
+            <Head dark onBack={goBackView} right={day.mood ? <Pill tone="pine" onClick={editDay}>Edit entry</Pill> : null} />
             <div style={{ padding: "28px 8px 32px" }}>
               <h1 style={{ ...hero, fontWeight: 400 }}>{day.mood ? dayVibePhrase(day.mood.reduce((acc, m) => acc + moodWeight(m.label, day.key), 0) / day.mood.length, day.key) : wd}</h1>
               <p style={{ ...hero, fontWeight: 300, color: sage }}>{day.mood ? `${wd.length > 8 ? wd.slice(0, 3) : wd}, ` : ""}{dd.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</p>
@@ -4791,7 +4798,7 @@
       return (
         <Shell key="profile" background={ink} glow={460} flush>
         <div style={{ animation: profileExitAnim, display: "flex", flexDirection: "column", flex: 1 }}>
-          <Head dark onBack={onBack} right={<Pill tone="ink" onClick={onNavSettings}>Settings</Pill>} />
+          <Head dark onBack={onBack} right={<Pill tone="pine" onClick={onNavSettings}>Settings</Pill>} />
           <div style={{ padding: "28px 8px 40px", ...cascade(1) }}>
             <h1 style={ty.heading}>Hello {name}</h1>
             {firstDate && <p style={{ ...ty.small, color: sage, marginTop: 4 }}>Feeling good since {firstDate}</p>}
