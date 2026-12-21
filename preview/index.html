@@ -4806,9 +4806,10 @@
             {firstDate && <p style={{ ...ty.small, color: sage, marginTop: 4 }}>Feeling good since {firstDate}</p>}
             {(goodDays > 0 || hardDays > 0) && (
               <>
-                <div style={{ display: "flex", alignItems: "flex-end", gap: 14, marginTop: 36 }}>
-                  <div style={{ fontFamily: SANS, fontSize: goodPct === 100 ? 96 : 112, lineHeight: "92px", fontWeight: 300, letterSpacing: "-0.065em", marginLeft: -4 }}>{displayPct}<span style={{ fontSize: 50, letterSpacing: "-0.03em" }}>%</span></div>
-                  <div style={{ ...ty.body, paddingBottom: 2 }}>of days<br />feeling good</div>
+                {/* An inline-block sits on its last line, so "feeling good" shares the number's baseline */}
+                <div style={{ whiteSpace: "nowrap", marginTop: 36 }}>
+                  <div style={{ display: "inline-block", fontFamily: SANS, fontSize: goodPct === 100 ? 96 : 112, lineHeight: "92px", fontWeight: 300, letterSpacing: "-0.065em", marginLeft: -4 }}>{displayPct}<span style={{ fontSize: 50, letterSpacing: "-0.03em" }}>%</span></div>
+                  <div data-cap style={{ ...ty.body, display: "inline-block", marginLeft: 14 }}>of days<br />feeling good</div>
                 </div>
                 <div role="img" aria-label={`${goodDays} good days, ${hardDays} hard days, ${neutralDays} in between`} style={{ display: "grid", gridTemplateColumns: "repeat(15, minmax(0, 1fr))", gap: 6, margin: "36px 0 18px" }}>
                   {dotDays.map((d, i) => <span key={d.key} style={{ aspectRatio: "1", borderRadius: "50%", background: d.score > 0 ? matcha : d.score < 0 ? rust : "rgba(255,255,255,0.28)", opacity: circleProgress * dotDays.length >= i ? 1 : 0.12, transition: "opacity .3s" }} />)}
@@ -4849,25 +4850,10 @@
             </>, 4)}
             <Btn onClick={onNavJournals}>See all journal entries</Btn>
 
-            <div style={{ background: ink, color: "#fff", borderRadius: 36, overflow: "hidden", padding: "28px 0 16px", marginTop: 12, ...cascade(5) }}>
-              <div style={{ padding: "0 24px 12px" }}>
-                <h2 style={{ ...ty.heading, marginBottom: 12 }}>Physical data</h2>
-                <p style={ty.read}>{ouraConnected === true ? physText : "Sync your Oura Ring to see how your physical health and emotional health are working together."}</p>
-              </div>
-              {ouraConnected === true && (pairedScoreDays.length >= 2
-                ? <><div data-no-swipe-back><PhysicalEmotionalChartLarge days={pairedScoreDays} height={200} dayWidth={36} /></div><div style={{ padding: "10px 24px 22px" }}><PhysicalLegend /></div></>
-                : <p style={{ ...ty.small, color: sage, padding: "0 24px 20px" }}>Not enough overlapping days yet to chart.</p>)}
-              <div style={{ padding: "0 16px" }}>
-                {ouraConnected === true
-                  ? <Btn kind="light" onClick={onNavPhysicalHealth}>Manage connections</Btn>
-                  : <Btn kind="light" onClick={() => { if (!ouraConnecting && ouraConnected !== null) connectOura(); }}>{ouraConnecting ? "Connecting…" : ouraConnected === null ? "Checking…" : "Connect"}</Btn>}
-              </div>
-            </div>
-
             {(() => {
               const n = mantraSet.length, m = n ? mantraSet[((mantraIdx % n) + n) % n] : null;
               return (
-                <div style={{ background: matcha, borderRadius: 36, padding: "26px 16px 16px", height: 316, display: "flex", flexDirection: "column", ...cascade(6) }}>
+                <div style={{ background: matcha, borderRadius: 36, padding: "26px 16px 16px", height: 316, display: "flex", flexDirection: "column", marginTop: 12, ...cascade(5) }}>
                   <h2 style={{ ...ty.smallMed, padding: "0 8px" }}>Mantras</h2>
                   {/* Label and buttons stay put; long mantras are cut with an ellipsis. */}
                   <div style={{ flex: 1, minHeight: 0, display: "flex", alignItems: "center", padding: "0 8px" }}>
@@ -4881,6 +4867,21 @@
                 </div>
               );
             })()}
+
+            <div style={{ background: ink, color: "#fff", borderRadius: 36, overflow: "hidden", padding: "28px 0 16px", ...cascade(6) }}>
+              <div style={{ padding: "0 24px 12px" }}>
+                <h2 style={{ ...ty.heading, marginBottom: 12 }}>Physical data</h2>
+                <p style={ty.read}>{ouraConnected === true ? physText : "Sync your Oura Ring to see how your physical health and emotional health are working together."}</p>
+              </div>
+              {ouraConnected === true && (pairedScoreDays.length >= 2
+                ? <><div data-no-swipe-back><PhysicalEmotionalChartLarge days={pairedScoreDays} height={200} dayWidth={36} /></div><div style={{ padding: "10px 24px 22px" }}><PhysicalLegend /></div></>
+                : <p style={{ ...ty.small, color: sage, padding: "0 24px 20px" }}>Not enough overlapping days yet to chart.</p>)}
+              <div style={{ padding: "0 16px" }}>
+                {ouraConnected === true
+                  ? <Btn kind="light" onClick={onNavPhysicalHealth}>Manage connections</Btn>
+                  : <Btn kind="light" onClick={() => { if (!ouraConnecting && ouraConnected !== null) connectOura(); }}>{ouraConnecting ? "Connecting…" : ouraConnected === null ? "Checking…" : "Connect"}</Btn>}
+              </div>
+            </div>
 
             {sec("Exercises", (() => {
               const rows = exKeys.map((id, i) => ({ id, i, count: (exerciseCounts || {})[id] || 0 })).sort((a, b) => b.count - a.count || a.i - b.i);
@@ -5378,6 +5379,8 @@
 
       const goTo = (i) => scrollRef.current.scrollTo({ left: hPad + (i + 0.5) * DAY_W - scrollRef.current.clientWidth / 2, behavior: "smooth" });
       const uid = `sl${SVG_H}`;
+      // Hatched by default; add ?fill to the address to compare the solid version.
+      const HATCH = !/[?&]fill\b/.test(window.location.search), FILL = HATCH ? [[0.1, 0.22], [0.6, 0.14], [1, 0]] : [[0.1, 0.8], [0.4, 0.68], [0.72, 0.36], [1, 0]];
       return (
         <div style={{ position: "relative" }}>
           <div ref={scrollRef} onScroll={onScroll} className="no-sb"
@@ -5387,9 +5390,14 @@
                 <>
                   <defs>
                     <linearGradient id={`${uid}-h`} gradientUnits="userSpaceOnUse" x1={g.first.x} y1="0" x2={g.tail} y2="0">{g.stops.map((s, i) => <stop key={i} offset={s.o} stopColor={s.c} stopOpacity={s.a} />)}</linearGradient>
-                    <linearGradient id={`${uid}-f`} x1="0" y1="0" x2="0" y2="1"><stop offset="0.1" stopColor="#fff" stopOpacity="0.24" /><stop offset="0.45" stopColor="#fff" stopOpacity="0.19" /><stop offset="0.72" stopColor="#fff" stopOpacity="0.1" /><stop offset="1" stopColor="#fff" stopOpacity="0" /></linearGradient>
+                    <linearGradient id={`${uid}-f`} x1="0" y1="0" x2="0" y2="1">{FILL.map(([o, v]) => <stop key={o} offset={o} stopColor="#fff" stopOpacity={v} />)}</linearGradient>
                     <mask id={`${uid}-m`} maskUnits="userSpaceOnUse" x="0" y="0" width={totalW} height={SVG_H}><rect width={totalW} height={SVG_H} fill={`url(#${uid}-f)`} /></mask>
+                    <pattern id={`${uid}-p`} width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="1.5" height="7" fill="#fff" /></pattern>
+                    <linearGradient id={`${uid}-pf`} x1="0" y1="0" x2="0" y2="1"><stop offset="0.1" stopColor="#fff" stopOpacity="0.85" /><stop offset="0.6" stopColor="#fff" stopOpacity="0.6" /><stop offset="1" stopColor="#fff" stopOpacity="0" /></linearGradient>
+                    <mask id={`${uid}-pm`} maskUnits="userSpaceOnUse" x="0" y="0" width={totalW} height={SVG_H}><rect width={totalW} height={SVG_H} fill={`url(#${uid}-p)`} /></mask>
+                    <mask id={`${uid}-pfm`} maskUnits="userSpaceOnUse" x="0" y="0" width={totalW} height={SVG_H}><rect width={totalW} height={SVG_H} fill={`url(#${uid}-pf)`} /></mask>
                   </defs>
+                  {HATCH && g.area && <g mask={`url(#${uid}-pfm)`}><path d={g.area} fill={`url(#${uid}-h)`} mask={`url(#${uid}-pm)`} /></g>}
                   {g.area && <path d={g.area} fill={`url(#${uid}-h)`} mask={`url(#${uid}-m)`} />}
                   <path d={`M ${g.last.x + 9} ${g.last.y} H ${totalW}`} stroke="#fff" strokeOpacity="0.4" strokeWidth="2" strokeDasharray="0.1 8" strokeLinecap="round" fill="none" />
                   {g.pts.length > 1 && <path d={g.path} fill="none" stroke={`url(#${uid}-h)`} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />}
