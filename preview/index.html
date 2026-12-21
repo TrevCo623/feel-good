@@ -5379,8 +5379,6 @@
 
       const goTo = (i) => scrollRef.current.scrollTo({ left: hPad + (i + 0.5) * DAY_W - scrollRef.current.clientWidth / 2, behavior: "smooth" });
       const uid = `sl${SVG_H}`;
-      // Hatched by default; add ?fill to the address to compare the solid version.
-      const HATCH = !/[?&]fill\b/.test(window.location.search), FILL = HATCH ? [[0.1, 0.22], [0.6, 0.14], [1, 0]] : [[0.1, 0.8], [0.4, 0.68], [0.72, 0.36], [1, 0]];
       return (
         <div style={{ position: "relative" }}>
           <div ref={scrollRef} onScroll={onScroll} className="no-sb"
@@ -5390,14 +5388,14 @@
                 <>
                   <defs>
                     <linearGradient id={`${uid}-h`} gradientUnits="userSpaceOnUse" x1={g.first.x} y1="0" x2={g.tail} y2="0">{g.stops.map((s, i) => <stop key={i} offset={s.o} stopColor={s.c} stopOpacity={s.a} />)}</linearGradient>
-                    <linearGradient id={`${uid}-f`} x1="0" y1="0" x2="0" y2="1">{FILL.map(([o, v]) => <stop key={o} offset={o} stopColor="#fff" stopOpacity={v} />)}</linearGradient>
+                    <linearGradient id={`${uid}-f`} x1="0" y1="0" x2="0" y2="1"><stop offset="0.1" stopColor="#fff" stopOpacity="0.2" /><stop offset="0.6" stopColor="#fff" stopOpacity="0.12" /><stop offset="1" stopColor="#fff" stopOpacity="0" /></linearGradient>
                     <mask id={`${uid}-m`} maskUnits="userSpaceOnUse" x="0" y="0" width={totalW} height={SVG_H}><rect width={totalW} height={SVG_H} fill={`url(#${uid}-f)`} /></mask>
                     <pattern id={`${uid}-p`} width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="1.5" height="7" fill="#fff" /></pattern>
-                    <linearGradient id={`${uid}-pf`} x1="0" y1="0" x2="0" y2="1"><stop offset="0.1" stopColor="#fff" stopOpacity="0.85" /><stop offset="0.6" stopColor="#fff" stopOpacity="0.6" /><stop offset="1" stopColor="#fff" stopOpacity="0" /></linearGradient>
+                    <linearGradient id={`${uid}-pf`} x1="0" y1="0" x2="0" y2="1"><stop offset="0.1" stopColor="#fff" stopOpacity="0.45" /><stop offset="0.6" stopColor="#fff" stopOpacity="0.3" /><stop offset="1" stopColor="#fff" stopOpacity="0" /></linearGradient>
                     <mask id={`${uid}-pm`} maskUnits="userSpaceOnUse" x="0" y="0" width={totalW} height={SVG_H}><rect width={totalW} height={SVG_H} fill={`url(#${uid}-p)`} /></mask>
                     <mask id={`${uid}-pfm`} maskUnits="userSpaceOnUse" x="0" y="0" width={totalW} height={SVG_H}><rect width={totalW} height={SVG_H} fill={`url(#${uid}-pf)`} /></mask>
                   </defs>
-                  {HATCH && g.area && <g mask={`url(#${uid}-pfm)`}><path d={g.area} fill={`url(#${uid}-h)`} mask={`url(#${uid}-pm)`} /></g>}
+                  {g.area && <g mask={`url(#${uid}-pfm)`}><path d={g.area} fill={`url(#${uid}-h)`} mask={`url(#${uid}-pm)`} /></g>}
                   {g.area && <path d={g.area} fill={`url(#${uid}-h)`} mask={`url(#${uid}-m)`} />}
                   <path d={`M ${g.last.x + 9} ${g.last.y} H ${totalW}`} stroke="#fff" strokeOpacity="0.4" strokeWidth="2" strokeDasharray="0.1 8" strokeLinecap="round" fill="none" />
                   {g.pts.length > 1 && <path d={g.path} fill="none" stroke={`url(#${uid}-h)`} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />}
