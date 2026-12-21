@@ -2681,12 +2681,7 @@
                   days={historyDays}
                   weights={HOME_WEIGHTS}
                   svgHeight={200}
-                  onActiveDay={(d) => {
-                    setActiveChartDay(d);
-                    setChartScrolling(true);
-                    clearTimeout(chartScrollTimer.current);
-                    chartScrollTimer.current = setTimeout(() => setChartScrolling(false), 200);
-                  }}
+                  onActiveDay={setActiveChartDay}
                 />
               : <p style={{ ...ty.body, color: sage, padding: "40px 24px" }}>Log moods to see your trend</p>}
           </div>
@@ -5245,175 +5240,166 @@
       );
     }
 
-    function MoodSparkline({ days, weights, onDayClick, onEmptyDayClick, ctaLabel, tip, onRefreshTip, hideHeader, hideTip, onActiveDay, svgHeight }) {
-      const { useState: useS, useEffect: useE, useRef, useMemo: useM } = React;
-      const scrollRef = useRef(null);
-      const [centerIdx, setCenterIdx] = useS(null);
-      const [hPad, setHPad] = useS(160);
-
-      const DAY_W = 55;
-      const SVG_H = svgHeight ?? 100;
-      const PAD_Y = 24;
+    // The mood chart. The line, glow and dots are drawn once; while you scroll,
+    // only the marker and the date highlight move, written straight to the DOM
+    // every frame so nothing else has to redraw.
+    function MoodSparklineBase({ days, weights, onActiveDay, svgHeight }) {
+      const { useState: useS, useEffect: useE, useLayoutEffect: useL, useRef, useMemo: useM } = React;
+      const DAY_W = 55, SVG_H = svgHeight ?? 100, PAD_Y = 24;
+      const scrollRef = useRef(null), markerRef = useRef(null), ringRef = useRef(null), dateRefs = useRef([]);
+      const activeRef = useRef(-1), frame = useRef(0), cb = useRef(onActiveDay);
+      cb.current = onActiveDay;
+      const [hPad, setHPad] = useS(168);
 
       const scored = useM(() => {
-        const all = [...days].reverse().map(d => {
-          if (!d.mood || d.mood.length === 0) return { ...d, score: null };
-          const sum = d.mood.reduce((acc, m) => acc + moodWeight(m.label, d.key, weights), 0);
-          return { ...d, score: sum / d.mood.length };
-        });
-        const firstData = all.findIndex(d => d.score !== null);
-        const trimmed = firstData > 0 ? all.slice(firstData) : all;
-        // Append 7 future days
-        const futureDays = [];
+        const all = [...days].reverse().map(d => (!d.mood || !d.mood.length) ? { ...d, score: null }
+          : { ...d, score: d.mood.reduce((acc, m) => acc + moodWeight(m.label, d.key, weights), 0) / d.mood.length });
+        const first = all.findIndex(d => d.score !== null);
+        const trimmed = first > 0 ? all.slice(first) : all;
+        const future = [];
         for (let i = 1; i <= 7; i++) {
           const fd = new Date();
           fd.setDate(fd.getDate() + i);
-          const key = fd.toISOString().split('T')[0];
-          const fullDate = fd.toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
-          futureDays.push({ key, score: null, mood: null, future: true, dayNum: fd.getDate(), fullDate });
+          future.push({ key: [fd.getFullYear(), String(fd.getMonth() + 1).padStart(2, '0'), String(fd.getDate()).padStart(2, '0')].join('-'), score: null, mood: null, future: true, dayNum: fd.getDate(), fullDate: fd.toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) });
         }
-        return [...trimmed, ...futureDays];
-      }, [days.length]);
-
-      const todayIdx = scored.findIndex(d => d.key === getTodayKey());
+        return [...trimmed, ...future];
+      }, [days, weights]);
       const totalW = scored.length * DAY_W + hPad * 2;
 
-      useE(() => {
-        if (!scrollRef.current) return;
+      // Line geometry: smooth curve through each logged day, sampled so the
+      // marker can look up its height at any scroll position.
+      const g = useM(() => {
+        // Colour follows the score: coral when hard, through sand, to matcha when good.
+        const HARD = [240, 131, 90], MID = [205, 182, 127], GOOD = [184, 201, 142];
+        const mix = (p, q, t) => `rgb(${[0, 1, 2].map(k => Math.round(p[k] + (q[k] - p[k]) * t)).join(',')})`;
+        const color = (s) => s <= -1 ? mix(HARD, HARD, 0) : s >= 1 ? mix(GOOD, GOOD, 0) : s < 0 ? mix(HARD, MID, s + 1) : mix(MID, GOOD, s);
+        const pts = [];
+        scored.forEach((d, i) => { if (d.score !== null) pts.push({ i, x: hPad + (i + 0.5) * DAY_W, y: PAD_Y + ((2 - d.score) / 4) * (SVG_H - PAD_Y * 2), c: color(d.score) }); });
+        if (!pts.length) return { pts, path: '', area: '', stops: [], yAt: () => SVG_H / 2 };
+        const last = pts[pts.length - 1], first = pts[0], K = 0.167, N = 24;
+        const flat = (p, q) => p && q && Math.abs(p.y - q.y) < 0.05;
+        const line = [[first.x, first.y]], stops = [];
+        const TAIL = 90, span = last.x + TAIL - first.x, off = (x) => ((x - first.x) / span).toFixed(4);
+        let path = `M ${first.x} ${first.y.toFixed(1)}`;
+        for (let k = 1; k < pts.length; k++) {
+          const p0 = pts[k - 2], p1 = pts[k - 1], p2 = pts[k], p3 = pts[k + 1];
+          const x1 = p1.x + (p2.x - (p0 || p1).x) * K, x2 = p2.x - ((p3 || p2).x - p1.x) * K;
+          let y1 = p1.y + (p2.y - (p0 || p1).y) * K, y2 = p2.y - ((p3 || p2).y - p1.y) * K;
+          if (flat(p1, p2)) { y1 = p1.y; y2 = p2.y; }
+          else { if (flat(p0, p1)) y1 = p1.y; if (flat(p2, p3)) y2 = p2.y; }
+          path += ` C ${x1.toFixed(1)} ${y1.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)} ${p2.x} ${p2.y.toFixed(1)}`;
+          for (let n = 1; n <= N; n++) {
+            const t = n / N, m = 1 - t;
+            line.push([m*m*m*p1.x + 3*m*m*t*x1 + 3*m*t*t*x2 + t*t*t*p2.x, m*m*m*p1.y + 3*m*m*t*y1 + 3*m*t*t*y2 + t*t*t*p2.y]);
+          }
+        }
+        pts.forEach(p => stops.push({ o: off(p.x), c: p.c, a: 1 }));
+        stops.push({ o: 1, c: last.c, a: 0 }); // glow fades out past the last entry
+        const yAt = (x) => {
+          if (x <= line[0][0]) return line[0][1];
+          if (x >= last.x) return last.y;
+          let lo = 0, hi = line.length - 1;
+          while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (line[mid][0] <= x) lo = mid; else hi = mid; }
+          const [xa, ya] = line[lo], [xb, yb] = line[hi];
+          return ya + (yb - ya) * ((x - xa) / ((xb - xa) || 1));
+        };
+        return { pts, first, last, path, tail: last.x + TAIL, area: pts.length > 1 ? `${path} H ${last.x + TAIL} V ${SVG_H} L ${first.x} ${SVG_H} Z` : '', stops, yAt };
+      }, [scored, hPad, SVG_H]);
+
+      const paint = () => {
+        frame.current = 0;
         const el = scrollRef.current;
-        const pad = Math.max(80, Math.round(el.clientWidth / 2 - DAY_W / 2));
-        setHPad(pad);
-        setTimeout(() => {
-          const tIdx = scored.findIndex(d => d.key === getTodayKey());
-          const targetIdx = tIdx >= 0 ? tIdx : scored.length - 8;
-          el.scrollLeft = pad + targetIdx * DAY_W + DAY_W / 2 - el.clientWidth / 2;
-        }, 60);
-      }, [scored.length]);
+        if (!el || !markerRef.current) return;
+        const x = el.scrollLeft + el.clientWidth / 2;
+        const pos = Math.max(0, Math.min(scored.length - 1, (x - hPad) / DAY_W - 0.5));
+        markerRef.current.style.transform = `translate3d(0,${g.yAt(hPad + (pos + 0.5) * DAY_W).toFixed(2)}px,0)`;
+        const near = Math.round(pos);
+        // The white date circle fades from one day to the next as you go.
+        for (let i = Math.max(0, near - 1); i <= Math.min(scored.length - 1, near + 1); i++) {
+          const n = dateRefs.current[i];
+          if (n) n.style.opacity = Math.max(0, Math.min(1, (0.5 - Math.abs(pos - i)) / 0.3)).toFixed(3);
+        }
+        if (near !== activeRef.current) {
+          const old = activeRef.current;
+          if (Math.abs(old - near) > 1 && dateRefs.current[old]) dateRefs.current[old].style.opacity = 0;
+          activeRef.current = near;
+          const logged = scored[near].score !== null;
+          ringRef.current.style.background = logged ? "#fff" : ink;
+          ringRef.current.style.borderColor = logged ? ink : matcha;
+          const day = scored[near];
+          // Headline and feelings update at low priority so they never hold up the scroll.
+          React.startTransition(() => cb.current && cb.current(day));
+        }
+      };
+      const paintRef = useRef(paint);
+      paintRef.current = paint;
+      const onScroll = () => { if (!frame.current) frame.current = requestAnimationFrame(() => paintRef.current()); };
 
-      function handleScroll(e) {
-        const el = e.target;
-        const center = el.scrollLeft + el.clientWidth / 2;
-        // Dots sit at hPad + i*DAY_W + DAY_W/2, so subtract 0.5 to center hit zones on dots
-        const rawIdx = (center - hPad) / DAY_W - 0.5;
-        setCenterIdx(Math.max(0, Math.min(scored.length - 1, Math.round(rawIdx))));
-      }
+      useL(() => {
+        const measure = () => { if (scrollRef.current) setHPad(Math.max(80, (scrollRef.current.clientWidth - DAY_W) / 2)); };
+        measure();
+        window.addEventListener('resize', measure);
+        return () => { window.removeEventListener('resize', measure); cancelAnimationFrame(frame.current); };
+      }, []);
+      useL(() => {
+        const el = scrollRef.current, t = scored.findIndex(d => d.key === getTodayKey());
+        const start = activeRef.current >= 0 && activeRef.current < scored.length ? activeRef.current : (t >= 0 ? t : scored.length - 8);
+        el.scrollLeft = hPad + (start + 0.5) * DAY_W - el.clientWidth / 2;
+        activeRef.current = -1;
+        paint();
+      }, [hPad, scored.length]);
+      useL(() => { paint(); }, [g]);
 
-      const activeDayIdx = centerIdx !== null ? centerIdx : (todayIdx >= 0 ? todayIdx : scored.length - 8);
-      const activeDay = scored[activeDayIdx];
-
-      useE(() => {
-        if (onActiveDay && activeDay) onActiveDay(activeDay);
-      }, [activeDayIdx]);
-
-      const points = [];
-      scored.forEach((d, i) => {
-        if (d.score === null) return;
-        const x = hPad + i * DAY_W + DAY_W / 2;
-        const y = PAD_Y + ((2 - d.score) / 4) * (SVG_H - PAD_Y * 2);
-        points.push({ x, y, i });
-      });
-
-      // Line colour follows the score: coral when hard, through sand, to matcha when good.
-      const C_ORANGE  = [240, 131,  90];
-      const C_SAGE    = [205, 182, 127];
-      const C_GREEN   = [184, 201, 142];
-      function scoreToRgb(score) {
-        if (score <= -1) return C_ORANGE;
-        if (score >=  1) return C_GREEN;
-        const [from, to, t] = score < 0
-          ? [C_ORANGE, C_SAGE,  score + 1]
-          : [C_SAGE,   C_GREEN, score];
-        return [0,1,2].map(k => Math.round(from[k] + (to[k] - from[k]) * t));
-      }
-      function lerpRgb(a, b, t) { return [0,1,2].map(k => Math.round(a[k] + (b[k] - a[k]) * t)); }
-      function rgbStr([r,g,b]) { return `rgb(${r},${g},${b})`; }
-      function scoreToColor(score) { return rgbStr(scoreToRgb(score)); }
-
-      // Build bezier sub-samples for gradient segments.
-      // Horizontal tangents at every dot: cp y always equals endpoint y.
-      // This means: (1) curve always exits/enters each dot horizontally through its center,
-      // (2) equal-score adjacent dots produce a perfectly straight line (mathematically exact).
-      const GRAD_N = 48;
-      const TENSION = 0.45; // kept for bezierD (future wave)
-      const CR_ALPHA = 0.167; // Catmull-Rom → cubic Bézier conversion factor
-      const gradSegments = points.length > 1 ? points.slice(1).flatMap((p2, idx) => {
-        const i = idx + 1;
-        const p1 = points[i - 1];
-        const p0 = i >= 2 ? points[i - 2] : null;
-        const p3 = i < points.length - 1 ? points[i + 1] : null;
-        const s1 = scored[p1.i].score, s2 = scored[p2.i].score;
-        const thisFlat = Math.abs(s1 - s2) < 0.001;
-        const prevFlat = p0 && Math.abs(scored[p0.i].score - s1) < 0.001;
-        const nextFlat = p3 && Math.abs(s2 - scored[p3.i].score) < 0.001;
-        // Catmull-Rom control points for smooth natural curves
-        let cp1x = p1.x + (p2.x - (p0 ? p0.x : p1.x)) * CR_ALPHA;
-        let cp1y = p1.y + (p2.y - (p0 ? p0.y : p1.y)) * CR_ALPHA;
-        let cp2x = p2.x - ((p3 ? p3.x : p2.x) - p1.x) * CR_ALPHA;
-        let cp2y = p2.y - ((p3 ? p3.y : p2.y) - p1.y) * CR_ALPHA;
-        // Force horizontal y-tangents so equal-score adjacent days produce a straight line,
-        // and transitions into/out of flat sections enter/exit smoothly
-        if (thisFlat) { cp1y = p1.y; cp2y = p2.y; }
-        else { if (prevFlat) cp1y = p1.y; if (nextFlat) cp2y = p2.y; }
-        const cA = scoreToRgb(s1);
-        const cB = scoreToRgb(s2);
-        const pts = Array.from({ length: GRAD_N + 1 }, (_, k) => {
-          const t = k / GRAD_N, mt = 1 - t;
-          return {
-            x: mt*mt*mt*p1.x + 3*mt*mt*t*cp1x + 3*mt*t*t*cp2x + t*t*t*p2.x,
-            y: mt*mt*mt*p1.y + 3*mt*mt*t*cp1y + 3*mt*t*t*cp2y + t*t*t*p2.y,
-            c: t <= 0.25 ? cA : t >= 0.75 ? cB : lerpRgb(cA, cB, (t - 0.25) / 0.5),
-          };
-        });
-        return pts.slice(1).map((pt, k) => ({ x1: pts[k].x, y1: pts[k].y, x2: pt.x, y2: pt.y, c: pt.c, key: `${i}-${k}` }));
-      }) : [];
-
-      const activePt = points.find(p => p.i === activeDayIdx);
-      const lastPt = points[points.length - 1] || null;
-      // Where the marker sits on a day with no entry: on the line between its
-      // neighbours, or level with the last entry for today and later.
-      const activeX = hPad + activeDayIdx * DAY_W + DAY_W / 2;
-      const seg = !activePt && gradSegments.find(g => g.x1 <= activeX && g.x2 >= activeX);
-      const activeY = activePt ? activePt.y : seg ? seg.y1 : lastPt ? lastPt.y : SVG_H / 2;
+      const goTo = (i) => scrollRef.current.scrollTo({ left: hPad + (i + 0.5) * DAY_W - scrollRef.current.clientWidth / 2, behavior: "smooth" });
       const uid = `sl${SVG_H}`;
-      const areaD = gradSegments.length ? `M ${gradSegments[0].x1.toFixed(1)} ${gradSegments[0].y1.toFixed(1)} ` + gradSegments.filter((_, k) => k % 4 === 3).map(g => `L ${g.x2.toFixed(1)} ${g.y2.toFixed(1)}`).join(' ') + ` L ${lastPt.x.toFixed(1)} ${SVG_H} L ${gradSegments[0].x1.toFixed(1)} ${SVG_H} Z` : null;
-      const glowSpan = points.length > 1 ? lastPt.x - points[0].x : 1;
-      const glowStops = points.length > 1 ? points.map(p => ({ o: ((p.x - points[0].x) / glowSpan).toFixed(4), c: scoreToColor(scored[p.i].score) })) : [];
-      const goTo = (i) => scrollRef.current && scrollRef.current.scrollTo({ left: hPad + i * DAY_W + DAY_W / 2 - scrollRef.current.clientWidth / 2, behavior: "smooth" });
-
       return (
-        <div ref={scrollRef} onScroll={handleScroll} className="no-sb"
-          style={{ overflowX: "scroll", WebkitOverflowScrolling: "touch", scrollbarWidth: "none", msOverflowStyle: "none" }}>
-          <svg width={totalW} height={SVG_H} style={{ display: "block" }} role="img" aria-label="Your mood by day">
-            <defs>
-              {/* Glow under the line: takes the line's own colour at every point, fading out downwards */}
-              {glowStops.length > 1 && <linearGradient id={`${uid}-h`} gradientUnits="userSpaceOnUse" x1={points[0].x} y1="0" x2={lastPt.x} y2="0">{glowStops.map((g, i) => <stop key={i} offset={g.o} stopColor={g.c} />)}</linearGradient>}
-              <linearGradient id={`${uid}-f`} x1="0" y1="0" x2="0" y2="1"><stop offset="0.1" stopColor="#fff" stopOpacity="0.48" /><stop offset="0.45" stopColor="#fff" stopOpacity="0.42" /><stop offset="0.72" stopColor="#fff" stopOpacity="0.24" /><stop offset="1" stopColor="#fff" stopOpacity="0" /></linearGradient>
-              <mask id={`${uid}-m`} maskUnits="userSpaceOnUse" x="0" y="0" width={totalW} height={SVG_H}><rect width={totalW} height={SVG_H} fill={`url(#${uid}-f)`} /></mask>
-            </defs>
-            {areaD && <path d={areaD} fill={`url(#${uid}-h)`} mask={`url(#${uid}-m)`} />}
-            {lastPt && <path d={`M ${lastPt.x + 9} ${lastPt.y} H ${totalW}`} stroke="#fff" strokeOpacity="0.4" strokeWidth="2" strokeDasharray="0.1 8" strokeLinecap="round" fill="none" />}
-            {gradSegments.map(g => (
-              <line key={g.key} x1={g.x1.toFixed(1)} y1={g.y1.toFixed(1)} x2={g.x2.toFixed(1)} y2={g.y2.toFixed(1)} stroke={rgbStr(g.c)} strokeWidth={3} strokeLinecap="round" />
-            ))}
-            {points.length === 1 && <circle cx={lastPt.x} cy={lastPt.y} r={4} fill={scoreToColor(scored[lastPt.i].score)} />}
-            <line x1={activeX} y1={activeY} x2={activeX} y2={SVG_H} stroke="#fff" strokeOpacity="0.5" />
-            <circle cx={activeX} cy={activeY} r={8} strokeWidth={3} fill={activePt ? "#fff" : ink} stroke={activePt ? ink : matcha} />
-          </svg>
-          <div style={{ position: "relative", height: 56, width: totalW }}>
-            {scored.map((d, i) => {
-              const on = i === activeDayIdx, dt = new Date(d.key + 'T12:00:00');
-              return (
-                <button key={d.key} onClick={() => goTo(i)} aria-label={dt.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })} aria-current={on ? "date" : undefined}
-                  style={{ position: "absolute", left: hPad + i * DAY_W, width: DAY_W, top: 2, background: "none", border: "none", display: "flex", flexDirection: "column", alignItems: "center", gap: 4, opacity: d.future && !on ? 0.6 : 1 }}>
-                  <span style={{ ...ty.caption, color: sage }}>{dt.toLocaleDateString('en-US', { weekday: 'short' })}</span>
-                  <span style={{ width: 32, height: 32, borderRadius: 16, ...ty.smallMed, lineHeight: "32px", background: on ? "#fff" : "transparent", color: on ? ink : "#fff" }}>{dt.getDate()}</span>
-                </button>
-              );
-            })}
+        <div style={{ position: "relative" }}>
+          <div ref={scrollRef} onScroll={onScroll} className="no-sb"
+            style={{ overflowX: "scroll", overflowY: "hidden", WebkitOverflowScrolling: "touch", scrollSnapType: "x mandatory", overscrollBehaviorX: "contain", scrollbarWidth: "none", msOverflowStyle: "none" }}>
+            <svg width={totalW} height={SVG_H} style={{ display: "block" }} role="img" aria-label="Your mood by day">
+              {g.pts.length > 0 && (
+                <>
+                  <defs>
+                    <linearGradient id={`${uid}-h`} gradientUnits="userSpaceOnUse" x1={g.first.x} y1="0" x2={g.tail} y2="0">{g.stops.map((s, i) => <stop key={i} offset={s.o} stopColor={s.c} stopOpacity={s.a} />)}</linearGradient>
+                    <linearGradient id={`${uid}-f`} x1="0" y1="0" x2="0" y2="1"><stop offset="0.1" stopColor="#fff" stopOpacity="0.48" /><stop offset="0.45" stopColor="#fff" stopOpacity="0.42" /><stop offset="0.72" stopColor="#fff" stopOpacity="0.24" /><stop offset="1" stopColor="#fff" stopOpacity="0" /></linearGradient>
+                    <mask id={`${uid}-m`} maskUnits="userSpaceOnUse" x="0" y="0" width={totalW} height={SVG_H}><rect width={totalW} height={SVG_H} fill={`url(#${uid}-f)`} /></mask>
+                  </defs>
+                  {g.area && <path d={g.area} fill={`url(#${uid}-h)`} mask={`url(#${uid}-m)`} />}
+                  <path d={`M ${g.last.x + 9} ${g.last.y} H ${totalW}`} stroke="#fff" strokeOpacity="0.4" strokeWidth="2" strokeDasharray="0.1 8" strokeLinecap="round" fill="none" />
+                  {g.pts.length > 1 && <path d={g.path} fill="none" stroke={`url(#${uid}-h)`} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />}
+                  {/* One dot per logged day */}
+                  {g.pts.map(p => <circle key={p.i} data-mood-dot cx={p.x} cy={p.y} r="5" fill={p.c} stroke={ink} strokeWidth="2.5" />)}
+                </>
+              )}
+            </svg>
+            <div style={{ position: "relative", height: 56, width: totalW }}>
+              {scored.map((d, i) => {
+                const dt = new Date(d.key + 'T12:00:00'), num = { ...ty.smallMed, lineHeight: "32px", textAlign: "center" };
+                return (
+                  <button key={d.key} onClick={() => goTo(i)} aria-label={dt.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
+                    style={{ position: "absolute", left: hPad + i * DAY_W, width: DAY_W, top: 2, background: "none", border: "none", display: "flex", flexDirection: "column", alignItems: "center", gap: 4, scrollSnapAlign: "center" }}>
+                    <span style={{ ...ty.caption, color: sage, opacity: d.future ? 0.6 : 1 }}>{dt.toLocaleDateString('en-US', { weekday: 'short' })}</span>
+                    <span style={{ position: "relative", width: 32, height: 32, ...num, color: d.future ? "rgba(255,255,255,0.6)" : "#fff" }}>
+                      {dt.getDate()}
+                      <span aria-hidden="true" ref={n => { dateRefs.current[i] = n; }} style={{ position: "absolute", inset: 0, borderRadius: 16, background: "#fff", color: ink, opacity: 0 }}>{dt.getDate()}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          {/* Marker: stays centred and rides up and down the line */}
+          <div aria-hidden="true" style={{ position: "absolute", left: 0, right: 0, top: 0, height: SVG_H, overflow: "hidden", pointerEvents: "none" }}>
+            <div ref={markerRef} style={{ position: "absolute", left: "50%", top: 0, willChange: "transform" }}>
+              <div style={{ position: "absolute", left: -0.5, top: 0, width: 1, height: SVG_H, background: "rgba(255,255,255,0.5)" }} />
+              <div ref={ringRef} style={{ position: "absolute", left: -10, top: -10, width: 20, height: 20, borderRadius: 10, border: `3px solid ${ink}`, background: "#fff", transition: "background .18s, border-color .18s" }} />
+            </div>
           </div>
         </div>
       );
     }
+    // Home re-renders whenever the headline changes; the chart doesn't need to.
+    const MoodSparkline = React.memo(MoodSparklineBase, (a, b) => a.days === b.days && a.weights === b.weights && a.svgHeight === b.svgHeight);
 
     // ─── Styles ───────────────────────────────────────────────────────
     const s = {
