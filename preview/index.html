@@ -1015,9 +1015,31 @@
       );
     }
 
-    function CommitmentCard({ commitment, style }) {
+    const PRACTICE_NAMES = { senses: "5 Senses", mindfulness: "Mindfulness", "here-now": "Here & Now", reframing: "Reframing", "thought-check": "Thought Check", "zoom-out": "Zoom Out", "one-small-thing": "One Small Thing", "name-pattern": "Name the Pattern" };
+    // Older commitments only saved the exercise's title, so fall back to that.
+    const commitmentExerciseId = (c) => !c ? null : c.exerciseId || Object.keys(PRACTICE_NAMES).find(k => PRACTICE_NAMES[k] === c.from) || null;
+    // One exercise, with the commitment that came out of it (if any) inside.
+    function PracticeCard({ id, commitment }) {
       return (
-        <div style={{ background: bone, borderRadius: 36, padding: "26px 24px 28px", color: ink, ...style }}>
+        <div style={{ background: bone, borderRadius: commitment ? 36 : 28, padding: commitment ? 8 : 0, color: ink }}>
+          <div style={{ padding: commitment ? "8px 12px 16px 8px" : "16px 20px 16px 16px", display: "flex", alignItems: "center", gap: 16 }}>
+            <span style={{ width: 52, height: 52, borderRadius: 26, background: "#fff", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><ExerciseIcon id={id} size={24} color={ink} /></span>
+            <div><div style={ty.sub}>{PRACTICE_NAMES[id] || id}</div><div style={{ ...ty.small, color: moss }}>Your practice</div></div>
+          </div>
+          {commitment && (
+            <div style={{ background: "#fff", borderRadius: 28, padding: "20px 16px 22px" }}>
+              <div style={{ ...ty.smallMed, color: moss, marginBottom: 10 }}>Commitment</div>
+              <p style={ty.readL}>{commitment.text}</p>
+            </div>
+          )}
+        </div>
+      );
+    }
+    function CommitmentCard({ commitment }) {
+      const id = commitmentExerciseId(commitment);
+      if (id) return <PracticeCard id={id} commitment={commitment} />;
+      return (
+        <div style={{ background: bone, borderRadius: 36, padding: "26px 24px 28px", color: ink }}>
           <div style={{ ...ty.smallMed, marginBottom: 14 }}>Commitment</div>
           <p style={ty.readL}>{commitment.text}</p>
           {commitment.from && <div style={{ ...ty.small, color: moss, marginTop: 14 }}>From {commitment.from}</div>}
@@ -2339,7 +2361,7 @@
         const editDay = () => { setEntryDay(selectedDay); setResumeStep(1); navigate("daily-entry"); };
         const dd = new Date(day.key + 'T12:00:00'), wd = dd.toLocaleDateString('en-US', { weekday: 'long' });
         const hero = { fontFamily: SANS, fontSize: "min(42px, 10.4vw)", lineHeight: 1.1, letterSpacing: "-0.035em", margin: 0 };
-        const TOOL_NAMES_DD = { senses: "5 Senses", mindfulness: "Mindfulness", "here-now": "Here & Now", reframing: "Reframing", "thought-check": "Thought Check", "zoom-out": "Zoom Out", "one-small-thing": "One Small Thing", "name-pattern": "Name the Pattern" };
+        const commitId = commitmentExerciseId(day.commitment);
         const note = (day.journal?.note || "").trim(), jtext = (day.journal?.text || "").trim();
         // Past days show only what Oura recorded for that exact day.
         const ouraRow = ouraSync?.connected ? (ouraSync.days || []).find(d => d.date === day.key) : null;
@@ -2364,14 +2386,9 @@
                 </div>
               )}
               {day.insight && <div style={{ padding: "12px 8px" }}><h2 style={{ ...ty.heading, marginBottom: 12 }}>Insight</h2><p style={ty.read}>{withEmphasis(day.insight)}</p></div>}
-              {day.exercises && day.exercises.map(id => (
-                <div key={id} style={{ background: bone, borderRadius: 28, padding: "16px 20px 16px 16px", display: "flex", alignItems: "center", gap: 16 }}>
-                  <span style={{ width: 52, height: 52, borderRadius: 26, background: "#fff", display: "flex", alignItems: "center", justifyContent: "center" }}><ExerciseIcon id={id} size={24} color={ink} /></span>
-                  <div><div style={ty.sub}>{TOOL_NAMES_DD[id] || id}</div><div style={{ ...ty.small, color: moss }}>Your practice</div></div>
-                </div>
-              ))}
               {day.move && <MoveCard move={day.move} label="Movement" />}
-              {day.commitment && <CommitmentCard commitment={day.commitment} />}
+              {(day.exercises || []).map(id => <PracticeCard key={id} id={id} commitment={id === commitId ? day.commitment : null} />)}
+              {day.commitment && !(day.exercises || []).includes(commitId) && <CommitmentCard commitment={day.commitment} />}
               {nothing && <p style={{ ...ty.body, color: moss, padding: "16px 8px" }}>Nothing recorded for this day.</p>}
               <Btn kind="outline" onClick={editDay}>{nothing ? "Add an entry" : "Edit entry"}</Btn>
             </Sheet>
