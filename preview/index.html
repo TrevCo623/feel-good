@@ -68,8 +68,8 @@
     const AUTH_RETURN_ERROR = [window.location.search, window.location.hash].map(x => new URLSearchParams(x.replace(/^[?#]/, ''))).map(p => p.get('error_description') || p.get('error')).find(Boolean) || '';
 
     // ─── Redesign (Dec 2026): colours, type and shared pieces ─────────
-    // Matcha = mood/mind. White (on Forest) or ink (on white) = physical data.
-    // Matcha soft = movement tile. Coral = hard days and low moods only.
+    // Matcha = mood/mind. Coral = physical (Oura line, movement tile) and, in
+    // mood views, hard days and low moods. Activity rings are ink on white.
     const cream = "#FFFFFF", ink = "#12261A", moss = "#5A655C", sage = "#C3CFC0", bone = "#F2F4F0", sand = "#E6EAE3", shale = "#C3CFC0", darkCard = "#12261A";
     const pine = "#2B4032", line = "#D5DBD2", matcha = "#B8C98E", matchaSoft = "#D3E4AC", mossTint = "#D8E3CF", rust = "#F0835A", coralSoft = "#FBD3C2", tangerine = matcha, errorText = "#A8401F";
     const SANS = "'Host Grotesk', -apple-system, system-ui, sans-serif", READ = "'Newsreader', Georgia, serif";
@@ -996,10 +996,10 @@
       );
     }
 
-    // Today's movement (from the check-in's Move step) in soft matcha.
+    // Today's movement (from the check-in's Move step) in coral, the physical colour.
     function MoveCard({ move, style, label = "Today’s movement" }) {
       return (
-        <div style={{ background: matchaSoft, color: ink, borderRadius: 36, padding: "26px 24px 28px", ...style }}>
+        <div style={{ background: rust, color: ink, borderRadius: 36, padding: "26px 24px 28px", ...style }}>
           <div style={{ ...ty.smallMed, marginBottom: 14 }}>{label}</div>
           <p style={ty.readL}>{move}</p>
         </div>
@@ -4476,7 +4476,7 @@
       );
     }
 
-    // Physical (Oura readiness) as a white line over the day's mood as a dotted
+    // Physical (Oura readiness) as a coral line over the day's mood as a dotted
     // matcha line. Sits on Forest; scrolls sideways through the full history.
     function PhysicalEmotionalChartLarge({ days, height = 200, dayWidth = 44 }) {
       const { useRef, useEffect: useE } = React;
@@ -4488,15 +4488,16 @@
       const vw = Math.min(window.innerWidth, 640) - 32, step = Math.max(dayWidth, n > 1 ? (vw - PAD * 2) / (n - 1) : 0);
       const W = Math.max(vw, PAD * 2 + (n - 1) * step);
       const X = i => PAD + i * step, Y = v => PAD_Y + (1 - Math.max(0, Math.min(1, v))) * (H - PAD_Y * 2);
-      const path = (f) => days.map((d, i) => { const x = X(i), y = Y(f(d)); if (!i) return `M ${x} ${y.toFixed(1)}`; const px = X(i - 1), py = Y(f(days[i - 1])), m = (px + x) / 2; return `C ${m} ${py.toFixed(1)} ${m} ${y.toFixed(1)} ${x} ${y.toFixed(1)}`; }).join(' ');
+      // Runs edge to edge: held level past the first and last day.
+      const path = (f) => days.map((d, i) => { const x = X(i), y = Y(f(d)); if (!i) return `M 0 ${y.toFixed(1)} H ${x}`; const px = X(i - 1), py = Y(f(days[i - 1])), m = (px + x) / 2; return `C ${m} ${py.toFixed(1)} ${m} ${y.toFixed(1)} ${x} ${y.toFixed(1)}`; }).join(' ') + ` H ${W}`;
       const phys = path(d => d.physical / 100), emo = path(d => (d.emotional + 2) / 4), today = getTodayKey();
       const every = Math.max(1, Math.ceil(64 / step));
       return (
         <div ref={scrollRef} className="no-sb" style={{ overflowX: "auto", WebkitOverflowScrolling: "touch", scrollbarWidth: "none" }}>
           <svg width={W} height={height} style={{ display: "block" }} role="img" aria-label="Oura readiness and logged moods by day">
-            <defs><linearGradient id="pel-phys" x1="0" y1="0" x2="0" y2={H} gradientUnits="userSpaceOnUse"><stop offset="0.1" stopColor="#fff" stopOpacity="0.2" /><stop offset="1" stopColor="#fff" stopOpacity="0" /></linearGradient></defs>
-            {n > 1 && <path d={`${phys} L ${X(n - 1)} ${H} L ${X(0)} ${H} Z`} fill="url(#pel-phys)" />}
-            <path d={phys} fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
+            <defs><linearGradient id="pel-phys" x1="0" y1="0" x2="0" y2={H} gradientUnits="userSpaceOnUse"><stop offset="0.15" stopColor={rust} stopOpacity="0.5" /><stop offset="1" stopColor={rust} stopOpacity="0" /></linearGradient></defs>
+            {n > 1 && <path d={`${phys} V ${H} H 0 Z`} fill="url(#pel-phys)" />}
+            <path d={phys} fill="none" stroke={rust} strokeWidth="3" strokeLinecap="round" />
             <path d={emo} fill="none" stroke={matcha} strokeWidth="2.5" strokeDasharray="0.1 6.5" strokeLinecap="round" />
             {days.map((d, i) => (n - 1 - i) % every ? null : (
               <text key={d.date} x={X(i)} y={height - 8} textAnchor={i === n - 1 ? "end" : i === 0 ? "start" : "middle"} fontFamily={SANS} fontSize="13" fill={sage}>{d.date === today ? "Today" : new Date(d.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</text>
@@ -4508,7 +4509,7 @@
     function PhysicalLegend() {
       return (
         <div style={{ display: "flex", gap: 20, ...ty.smallMed, color: "#fff" }}>
-          <span style={{ display: "flex", alignItems: "center", gap: 8 }}><span style={{ width: 18, height: 3, borderRadius: 2, background: "#fff" }} />Oura Ring</span>
+          <span style={{ display: "flex", alignItems: "center", gap: 8 }}><span style={{ width: 18, height: 3, borderRadius: 2, background: rust }} />Oura Ring</span>
           <span style={{ display: "flex", alignItems: "center", gap: 8 }}><span style={{ width: 18, borderTop: `3px dotted ${matcha}` }} />Logged moods</span>
         </div>
       );
@@ -4824,11 +4825,11 @@
             ) : <p style={{ ...ty.body, color: moss }}>Check in a few times to see your top moods</p>, 2)}
             <Btn kind="outline" onClick={onNavMoods}>See all moods</Btn>
 
-            <div style={{ background: bone, borderRadius: 32, padding: 24, display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8, ...cascade(3) }}>
+            <div style={{ background: bone, borderRadius: 32, padding: 24, display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", alignItems: "start", gap: 8, ...cascade(3) }}>
               {[["Current streak", streak, onNavStreaks], ["Best streak", longestStreak, onNavStreaks], ["Total entries", totalEntries, onNavMoods]].map(([l, v, fn]) => (
-                <button key={l} onClick={fn} style={{ background: "none", border: "none", textAlign: "left" }}>
-                  <span style={{ display: "block", fontFamily: SANS, fontSize: 44, lineHeight: "46px", fontWeight: 300, letterSpacing: "-0.04em" }}>{v}</span>
-                  <span style={{ ...ty.small, color: moss, display: "block", marginTop: 6, whiteSpace: "nowrap", letterSpacing: "-0.01em" }}>{l}</span>
+                <button key={l} onClick={fn} style={{ background: "none", border: "none", padding: 0, textAlign: "center" }}>
+                  <span style={{ display: "block", fontFamily: SANS, fontSize: 44, lineHeight: "46px", fontWeight: 300, letterSpacing: "-0.04em" }}>{String(v).padStart(2, "0")}</span>
+                  <span style={{ ...ty.small, color: moss, display: "block", marginTop: 6, letterSpacing: "-0.01em" }}>{l}</span>
                 </button>
               ))}
             </div>
@@ -5628,9 +5629,9 @@
     function NotificationsCard({ onOpen }) {
       const [st, setSt] = React.useState(null);
       React.useEffect(() => { loadNotifSettings().then(setSt); }, []);
-      const row = (l, v) => <div style={{ display: "flex", justifyContent: "space-between", padding: "4px 0" }}><span style={ty.body}>{l}</span><span style={v === "On" ? ty.label : { ...ty.body, color: moss }}>{v}</span></div>;
+      const row = (l, v) => <div style={{ display: "flex", justifyContent: "space-between", padding: "4px 0" }}><span style={ty.body}>{l}</span><span style={v === "On" ? ty.label : { ...ty.body, color: sage }}>{v}</span></div>;
       return (
-        <div style={{ background: bone, borderRadius: 36, padding: "28px 16px 16px" }}>
+        <div style={{ background: ink, color: "#fff", borderRadius: 36, padding: "28px 16px 16px" }}>
           <div style={{ padding: "0 8px 20px" }}>
             <h2 style={{ ...ty.heading, marginBottom: 12 }}>Notifications</h2>
             {row("Daily nudge", st ? (st.subscribed && st.nudgeOn ? 'On' : 'Off') : '…')}
