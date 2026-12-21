@@ -73,16 +73,17 @@
     const cream = "#FFFFFF", ink = "#12261A", moss = "#5A655C", sage = "#C3CFC0", bone = "#F2F4F0", sand = "#E6EAE3", shale = "#C3CFC0", darkCard = "#12261A";
     const pine = "#2B4032", line = "#D5DBD2", matcha = "#B8C98E", matchaSoft = "#D3E4AC", mossTint = "#D8E3CF", rust = "#F0835A", coralSoft = "#FBD3C2", tangerine = matcha, errorText = "#A8401F";
     const SANS = "'Host Grotesk', -apple-system, system-ui, sans-serif", READ = "'Newsreader', Georgia, serif";
-    // Soft, broad glow matched to Figma. Safari paints a solid bar behind the clock,
-    // so this fades in from plain Forest over a long, eased stretch: no edge at the
-    // top, and no hot spot on the right.
-    const GLOW = (() => {
-      const N = 16, ease = (t) => t * t * t * (t * (6 * t - 15) + 10), stops = (f) => Array.from({ length: N + 1 }, (_, k) => f(k / N)).join(", ");
-      const fade = stops(t => `rgba(18,38,26,${(1 - Math.pow(ease(t), 0.55)).toFixed(3)}) ${(120 * t).toFixed(1)}px`);
-      const tail = Math.exp(-3.6);
-      const glow = stops(t => `rgba(150,166,120,${(0.7 * (Math.exp(-3.6 * t * t) - tail) / (1 - tail)).toFixed(3)}) ${(100 * t).toFixed(1)}%`);
-      return `linear-gradient(to bottom, ${fade}), radial-gradient(130% 380px at 106% 30px, ${glow})`;
+    // Dark pages: one wide sweep, Forest on the left to Matcha on the right. Safari
+    // can only paint a flat colour behind the clock, so the sweep eases in from
+    // plain Forest at the top and back out before the end of the hero.
+    const SWEEP = (() => {
+      const N = 14, ease = (t) => t * t * (3 - 2 * t), run = (f) => Array.from({ length: N + 1 }, (_, k) => f(k / N)).join(", ");
+      const mask = `linear-gradient(to bottom, ${run(t => `rgba(0,0,0,${ease(t).toFixed(3)}) ${(210 * t).toFixed(0)}px`)}, ${run(t => `rgba(0,0,0,${(1 - ease(t)).toFixed(3)}) ${(300 + 400 * t).toFixed(0)}px`)})`;
+      return { background: `linear-gradient(100deg, ${run(t => `rgba(184,201,142,${(0.46 * ease(t)).toFixed(3)}) ${(100 * t).toFixed(1)}%`)})`, WebkitMaskImage: mask, maskImage: mask };
     })();
+    function Glow({ style }) {
+      return <div aria-hidden="true" style={{ position: "absolute", top: 0, left: 0, right: 0, height: "min(700px, 100%)", pointerEvents: "none", ...SWEEP, ...style }} />;
+    }
     const ty = {
       title: { fontFamily: SANS, fontSize: 34, lineHeight: "38px", fontWeight: 400, letterSpacing: "-0.035em", margin: 0 },
       heading: { fontFamily: SANS, fontSize: 24, lineHeight: "30px", fontWeight: 400, letterSpacing: "-0.02em", margin: 0 },
@@ -962,7 +963,7 @@
 
       const heroT = { ...ty.title, fontSize: 40, lineHeight: "44px", textWrap: "balance" };
       if (step === 0 || step === total + 1) return (
-        <Shell key={`quiz-${step}`} background={ink} glow={480} flush>
+        <Shell key={`quiz-${step}`} background={ink} glow flush>
           <div style={{ flex: 1, display: "flex", flexDirection: "column", padding: "0 8px calc(28px + env(safe-area-inset-bottom))" }}>
             {step === 0 && <div style={{ margin: "0 -8px" }}><Head dark icon="close" onBack={onCancel} /></div>}
             <div style={{ flex: 1 }} />
@@ -1131,7 +1132,8 @@
       }
 
       return (
-        <div style={{ minHeight: '100dvh', background: `${GLOW}, ${ink}`, backgroundSize: "100% 480px, 100% 480px", backgroundRepeat: "no-repeat", backgroundColor: ink, color: "#fff", display: 'flex', flexDirection: 'column', padding: 'calc(24px + env(safe-area-inset-top)) 24px calc(40px + env(safe-area-inset-bottom))', boxSizing: 'border-box' }}>
+        <div style={{ minHeight: '100dvh', position: "relative", background: ink, color: "#fff", display: 'flex', flexDirection: 'column', padding: 'calc(24px + env(safe-area-inset-top)) 24px calc(40px + env(safe-area-inset-bottom))', boxSizing: 'border-box', isolation: "isolate" }}>
+          <Glow style={{ zIndex: -1 }} />
           <div style={{ flex: 1 }} />
           <Logo width={168} color="#fff" />
           <h1 style={{ fontFamily: SANS, fontSize: 42, lineHeight: "46px", fontWeight: 300, letterSpacing: "-0.035em", margin: "28px 0" }}>Your daily<br />check-in</h1>
@@ -2344,7 +2346,7 @@
           : ouraRow && (ouraRow.active_calories != null || ouraRow.sleep_hours != null || ouraRow.readiness_score != null) ? physicalMetricsFor(ouraRow) : null;
         const nothing = !day.mood && !day.affirmation && !day.journal && !day.commitment;
         return (
-          <Shell key={view} background={ink} glow={420} flush>
+          <Shell key={view} background={ink} glow flush>
             <Head dark onBack={goBackView} right={day.mood ? <Pill tone="pine" onClick={editDay}>Edit entry</Pill> : null} />
             <div style={{ padding: "28px 8px 32px" }}>
               <h1 style={{ ...hero, fontWeight: 400 }}>{day.mood ? dayVibePhrase(day.mood.reduce((acc, m) => acc + moodWeight(m.label, day.key), 0) / day.mood.length, day.key) : wd}</h1>
@@ -2658,7 +2660,7 @@
       const homeDateLine = `${homeWeekday.length > 8 ? homeWeekday.slice(0, 3) : homeWeekday}, ${homeDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
       const heroType = { fontFamily: SANS, fontSize: "min(42px, 10.4vw)", lineHeight: 1.1, letterSpacing: "-0.035em", margin: 0, whiteSpace: "nowrap" };
       return (
-        <Shell key={view} background={ink} glow={440} flush>
+        <Shell key={view} background={ink} glow flush>
           <div style={{ animation: homeExitAnim, display: "flex", flexDirection: "column", flex: 1 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "0 0 0 8px", ...anim(0.1) }}>
             <Logo color="#fff" />
@@ -2839,7 +2841,7 @@
             button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid ${dark ? "#fff" : ink}; outline-offset: 2px; }
             .no-sb::-webkit-scrollbar { display: none; }
           `}</style>
-          {glow && <div aria-hidden="true" style={{ position: "absolute", top: 0, left: 0, right: 0, height: glow === true ? 420 : glow, background: GLOW, pointerEvents: "none" }} />}
+          {glow && <Glow />}
           <div style={{ ...s.container, position: "relative", ...(flush ? { display: "flex", flexDirection: "column", minHeight: "calc(100dvh - env(safe-area-inset-top))" } : {}) }}>{children}</div>
         </div>
       );
@@ -2947,7 +2949,7 @@
         </div>
       );
       if (phase) return (
-        <Shell key="mindfulness-run" background={ink} glow={460} flush>
+        <Shell key="mindfulness-run" background={ink} glow flush>
           <div style={{ flex: 1, display: "flex", flexDirection: "column", padding: "0 8px calc(28px + env(safe-area-inset-bottom))" }}>
             <div style={{ margin: "0 -8px" }}><Head dark icon="close" onBack={() => { stop(); if (phase === "done") onBack(); }} /></div>
             <div style={{ flex: 1 }} />
@@ -3655,7 +3657,7 @@
             return (
               <div style={{ position: "absolute", top: r.top, left: r.left, width: r.width, height: r.height, borderRadius: r.r, background: ov && ov.bg ? ov.bg : ink, overflow: "hidden",
                 transition: ov && ov.anim ? ["top", "left", "width", "height", "border-radius", "background-color"].map(p => `${p} ${MANTRA_GROW_MS}ms ${MANTRA_EASE}`).join(", ") : "none" }}>
-                {full && <div aria-hidden="true" style={{ position: "absolute", top: 0, left: 0, right: 0, height: "56%", background: GLOW, animation: phase === "intro" ? "mantraFadeIn .6s ease both" : "none" }} />}
+                {full && <Glow style={{ animation: phase === "intro" ? "mantraFadeIn .6s ease both" : "none" }} />}
                 {ov && ov.chrome && ov.chrome.from === "pick" && (
                   <div style={{ position: "absolute", top: 0, left: 0, width: ov.chrome.w || r.width, animation: ov.chrome.fade === "out" ? "mantraFadeOut .22s ease forwards" : `mantraFadeIn .25s ease ${MANTRA_GROW_MS - 220}ms both` }}>
                     <MantraCardChrome label={ov.chrome.info.label} practiced={ov.chrome.info.practiced} height={ov.chrome.h} library={library} />
@@ -4796,7 +4798,7 @@
       const key = (c, l) => <span style={{ display: "flex", alignItems: "center", gap: 8 }}><span style={{ width: 10, height: 10, borderRadius: 5, background: c }} />{l}</span>;
       const physText = physicalTrend || "Keep checking in. Once we have a bit more overlapping data, we’ll show you how your physical and emotional health track together.";
       return (
-        <Shell key="profile" background={ink} glow={460} flush>
+        <Shell key="profile" background={ink} glow flush>
         <div style={{ animation: profileExitAnim, display: "flex", flexDirection: "column", flex: 1 }}>
           <Head dark onBack={onBack} right={<Pill tone="pine" onClick={onNavSettings}>Settings</Pill>} />
           <div style={{ padding: "28px 8px 40px", ...cascade(1) }}>
@@ -5385,7 +5387,7 @@
                 <>
                   <defs>
                     <linearGradient id={`${uid}-h`} gradientUnits="userSpaceOnUse" x1={g.first.x} y1="0" x2={g.tail} y2="0">{g.stops.map((s, i) => <stop key={i} offset={s.o} stopColor={s.c} stopOpacity={s.a} />)}</linearGradient>
-                    <linearGradient id={`${uid}-f`} x1="0" y1="0" x2="0" y2="1"><stop offset="0.1" stopColor="#fff" stopOpacity="0.48" /><stop offset="0.45" stopColor="#fff" stopOpacity="0.42" /><stop offset="0.72" stopColor="#fff" stopOpacity="0.24" /><stop offset="1" stopColor="#fff" stopOpacity="0" /></linearGradient>
+                    <linearGradient id={`${uid}-f`} x1="0" y1="0" x2="0" y2="1"><stop offset="0.1" stopColor="#fff" stopOpacity="0.24" /><stop offset="0.45" stopColor="#fff" stopOpacity="0.19" /><stop offset="0.72" stopColor="#fff" stopOpacity="0.1" /><stop offset="1" stopColor="#fff" stopOpacity="0" /></linearGradient>
                     <mask id={`${uid}-m`} maskUnits="userSpaceOnUse" x="0" y="0" width={totalW} height={SVG_H}><rect width={totalW} height={SVG_H} fill={`url(#${uid}-f)`} /></mask>
                   </defs>
                   {g.area && <path d={g.area} fill={`url(#${uid}-h)`} mask={`url(#${uid}-m)`} />}
