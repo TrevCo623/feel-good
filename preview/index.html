@@ -5252,7 +5252,7 @@
     // every frame so nothing else has to redraw.
     function MoodSparklineBase({ days, weights, onActiveDay, svgHeight }) {
       const { useState: useS, useEffect: useE, useLayoutEffect: useL, useRef, useMemo: useM } = React;
-      const DAY_W = 55, SVG_H = svgHeight ?? 100, PAD_Y = 24;
+      const DAY_W = 55, SVG_H = svgHeight ?? 100;
       const scrollRef = useRef(null), markerRef = useRef(null), ringRef = useRef(null), dateRefs = useRef([]);
       const activeRef = useRef(-1), frame = useRef(0), cb = useRef(onActiveDay);
       cb.current = onActiveDay;
@@ -5280,20 +5280,31 @@
         const HARD = [240, 131, 90], MID = [205, 182, 127], GOOD = [184, 201, 142];
         const mix = (p, q, t) => `rgb(${[0, 1, 2].map(k => Math.round(p[k] + (q[k] - p[k]) * t)).join(',')})`;
         const color = (s) => s <= -1 ? mix(HARD, HARD, 0) : s >= 1 ? mix(GOOD, GOOD, 0) : s < 0 ? mix(HARD, MID, s + 1) : mix(MID, GOOD, s);
+        // Height is relative to your own usual range. A day's score averages
+        // several moods, so real days bunch around the middle and a fixed -2..2
+        // scale looks flat. The middle 60% of days fills most of the chart, and
+        // rarer highs and lows use the last bit, so one bad day can't squash the
+        // rest. Colour still follows the true score.
+        const all = scored.filter(d => d.score !== null).map(d => d.score).sort((p, q) => p - q);
+        const pct = (t) => { const k = (all.length - 1) * t, f = Math.floor(k); return all[f] + ((all[f + 1] ?? all[f]) - all[f]) * (k - f); };
+        let lo = pct(0.2), hi = pct(0.8);
+        const MIN_SPAN = 0.65; // very steady stretches stay fairly steady
+        if (hi - lo < MIN_SPAN) { const mid = (hi + lo) / 2; lo = mid - MIN_SPAN / 2; hi = mid + MIN_SPAN / 2; }
+        const TOP = SVG_H * 0.15, BOTTOM = SVG_H * 0.68, UP = SVG_H * 0.08, DOWN = SVG_H * 0.14;
+        const yOf = (s) => s > hi ? TOP - UP * (s - hi) / Math.max(0.01, 2 - hi)
+          : s < lo ? BOTTOM + DOWN * (lo - s) / Math.max(0.01, lo + 2)
+          : BOTTOM - (BOTTOM - TOP) * (s - lo) / (hi - lo);
         const pts = [];
-        scored.forEach((d, i) => { if (d.score !== null) pts.push({ i, x: hPad + (i + 0.5) * DAY_W, y: PAD_Y + ((2 - d.score) / 4) * (SVG_H - PAD_Y * 2), c: color(d.score) }); });
+        scored.forEach((d, i) => { if (d.score !== null) pts.push({ i, x: hPad + (i + 0.5) * DAY_W, y: yOf(d.score), c: color(d.score) }); });
         if (!pts.length) return { pts, path: '', area: '', stops: [], yAt: () => SVG_H / 2 };
-        const last = pts[pts.length - 1], first = pts[0], K = 0.167, N = 24;
-        const flat = (p, q) => p && q && Math.abs(p.y - q.y) < 0.05;
+        const last = pts[pts.length - 1], first = pts[0], N = 24;
         const line = [[first.x, first.y]], stops = [];
         const TAIL = 90, span = last.x + TAIL - first.x, off = (x) => ((x - first.x) / span).toFixed(4);
         let path = `M ${first.x} ${first.y.toFixed(1)}`;
         for (let k = 1; k < pts.length; k++) {
-          const p0 = pts[k - 2], p1 = pts[k - 1], p2 = pts[k], p3 = pts[k + 1];
-          const x1 = p1.x + (p2.x - (p0 || p1).x) * K, x2 = p2.x - ((p3 || p2).x - p1.x) * K;
-          let y1 = p1.y + (p2.y - (p0 || p1).y) * K, y2 = p2.y - ((p3 || p2).y - p1.y) * K;
-          if (flat(p1, p2)) { y1 = p1.y; y2 = p2.y; }
-          else { if (flat(p0, p1)) y1 = p1.y; if (flat(p2, p3)) y2 = p2.y; }
+          // Each day eases in and out level, giving full S-curves between days.
+          const p1 = pts[k - 1], p2 = pts[k], half = (p2.x - p1.x) / 2;
+          const x1 = p1.x + half, x2 = p2.x - half, y1 = p1.y, y2 = p2.y;
           path += ` C ${x1.toFixed(1)} ${y1.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)} ${p2.x} ${p2.y.toFixed(1)}`;
           for (let n = 1; n <= N; n++) {
             const t = n / N, m = 1 - t;
