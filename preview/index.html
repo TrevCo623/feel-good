@@ -63,6 +63,10 @@
   <script type="text/babel">
     const { useState, useEffect } = React;
 
+    // If Google/Apple sign-in comes back with an error, keep its reason so the
+    // sign-in page can show it (read before Supabase tidies the address).
+    const AUTH_RETURN_ERROR = [window.location.search, window.location.hash].map(x => new URLSearchParams(x.replace(/^[?#]/, ''))).map(p => p.get('error_description') || p.get('error')).find(Boolean) || '';
+
     // ─── Redesign (Dec 2026): colours, type and shared pieces ─────────
     // Matcha = mood/mind. Lime = physical data only, as lines and text on
     // Forest, never as a fill. Coral = hard days and low moods only.
@@ -1101,14 +1105,14 @@
     function LoginView() {
       const { useState: useS } = React;
       const [loading, setLoading] = useS('');
-      const [error, setError] = useS('');
+      const [error, setError] = useS(AUTH_RETURN_ERROR ? `Sign-in didn’t finish: ${AUTH_RETURN_ERROR}` : '');
 
       async function signIn(provider) {
         setLoading(provider);
         setError('');
         const { error: err } = await supabaseClient.auth.signInWithOAuth({
           provider,
-          options: { redirectTo: window.location.origin + window.location.pathname.replace(/preview\/.*$/, '') },
+          options: { redirectTo: window.location.origin + window.location.pathname },
         });
         if (err) { setError('Something went wrong. Try again.'); setLoading(''); }
       }
@@ -5352,6 +5356,8 @@
       const activeY = activePt ? activePt.y : seg ? seg.y1 : lastPt ? lastPt.y : SVG_H / 2;
       const uid = `sl${SVG_H}`;
       const areaD = gradSegments.length ? `M ${gradSegments[0].x1.toFixed(1)} ${gradSegments[0].y1.toFixed(1)} ` + gradSegments.filter((_, k) => k % 4 === 3).map(g => `L ${g.x2.toFixed(1)} ${g.y2.toFixed(1)}`).join(' ') + ` L ${lastPt.x.toFixed(1)} ${SVG_H} L ${gradSegments[0].x1.toFixed(1)} ${SVG_H} Z` : null;
+      const glowSpan = points.length > 1 ? lastPt.x - points[0].x : 1;
+      const glowStops = points.length > 1 ? points.map(p => ({ o: ((p.x - points[0].x) / glowSpan).toFixed(4), c: scoreToColor(scored[p.i].score) })) : [];
       const goTo = (i) => scrollRef.current && scrollRef.current.scrollTo({ left: hPad + i * DAY_W + DAY_W / 2 - scrollRef.current.clientWidth / 2, behavior: "smooth" });
 
       return (
@@ -5359,8 +5365,9 @@
           style={{ overflowX: "scroll", WebkitOverflowScrolling: "touch", scrollbarWidth: "none", msOverflowStyle: "none" }}>
           <svg width={totalW} height={SVG_H} style={{ display: "block" }} role="img" aria-label="Your mood by day">
             <defs>
-              <pattern id={`${uid}-h`} width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><line x1="0" y1="0" x2="7" y2="0" stroke="#fff" strokeOpacity="0.32" strokeWidth="2" /></pattern>
-              <linearGradient id={`${uid}-f`} x1="0" y1="0" x2="0" y2="1"><stop offset="0.15" stopColor="#fff" /><stop offset="1" stopColor="#000" /></linearGradient>
+              {/* Glow under the line: takes the line's own colour at every point, fading out downwards */}
+              {glowStops.length > 1 && <linearGradient id={`${uid}-h`} gradientUnits="userSpaceOnUse" x1={points[0].x} y1="0" x2={lastPt.x} y2="0">{glowStops.map((g, i) => <stop key={i} offset={g.o} stopColor={g.c} />)}</linearGradient>}
+              <linearGradient id={`${uid}-f`} x1="0" y1="0" x2="0" y2="1"><stop offset="0.1" stopColor="#fff" stopOpacity="0.46" /><stop offset="0.6" stopColor="#fff" stopOpacity="0.44" /><stop offset="1" stopColor="#fff" stopOpacity="0" /></linearGradient>
               <mask id={`${uid}-m`} maskUnits="userSpaceOnUse" x="0" y="0" width={totalW} height={SVG_H}><rect width={totalW} height={SVG_H} fill={`url(#${uid}-f)`} /></mask>
             </defs>
             {areaD && <path d={areaD} fill={`url(#${uid}-h)`} mask={`url(#${uid}-m)`} />}
