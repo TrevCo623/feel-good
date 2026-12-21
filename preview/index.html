@@ -2720,7 +2720,7 @@
 
           <div style={{ padding: "18px 0 36px", ...anim(0.5) }}>
             {displayDay.future
-              ? <Btn kind="light" onClick={() => {}} aria-disabled="true" style={{ cursor: "default" }}>See you then</Btn>
+              ? <Btn disabled style={{ background: "rgba(255,255,255,0.08)", color: "rgba(255,255,255,0.6)", border: "none", opacity: 1, cursor: "default" }}>See you then</Btn>
               : noEntryToday
                 ? <Btn kind="matcha" onClick={() => { pullOura(); setEntryDay({ key: todayKey, dayName: getDayOfWeek(), fullDate: getDateDisplay() }); setResumeStep(1); navigate("daily-entry"); }}>Make today count</Btn>
                 : <Btn kind="light" onClick={() => { const td = historyDays.find(d => d.key === displayDay.key); if (td) { setSelectedDay(td); navigate("day-detail"); } }}>View</Btn>}
