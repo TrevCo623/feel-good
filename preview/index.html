@@ -146,10 +146,12 @@
         </div>
       );
     }
-    // Activity / Sleep / Readiness as warm rings on Forest.
-    function RingsCard({ metrics, style }) {
+    // Activity / Sleep / Readiness as marigold rings. `plain` sits straight on
+    // the white sheet (Home, past days); otherwise on a Forest card (check-in).
+    function RingsCard({ metrics, style, plain }) {
+      const fg = plain ? ink : "#fff", soft = plain ? moss : sage;
       return (
-        <div style={{ background: ink, borderRadius: 36, padding: "24px 14px 22px", display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 6, ...style }}>
+        <div style={{ background: plain ? "none" : ink, borderRadius: plain ? 0 : 36, padding: plain ? "20px 4px 12px" : "24px 14px 22px", display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: plain ? 16 : 6, ...style }}>
           {metrics.map(m => {
             const num = parseFloat(m.value), has = !isNaN(num);
             const hours = m.label === "Sleep" && has ? num + (parseFloat(m.sub) || 0) / 60 : null;
@@ -161,16 +163,16 @@
               <div key={m.label} style={{ display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center" }}>
                 <div style={{ position: "relative", width: "100%", maxWidth: 104, aspectRatio: "1" }}>
                   <svg viewBox="0 0 104 104" width="100%" height="100%" style={{ display: "block" }} aria-hidden="true">
-                    <circle cx="52" cy="52" r="47" fill="none" stroke={pine} strokeWidth="8" />
+                    <circle cx="52" cy="52" r="47" fill="none" stroke={plain ? "#E6EAE3" : pine} strokeWidth="8" />
                     {has && <circle cx="52" cy="52" r="47" fill="none" stroke={warm} strokeWidth="8" strokeLinecap="round" strokeDasharray={`${(frac * C).toFixed(1)} ${C + 20}`} transform="rotate(-90 52 52)" />}
                   </svg>
-                  <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "#fff" }}>
+                  <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: fg }}>
                     <span style={{ fontFamily: SANS, fontSize: 28, lineHeight: "30px", letterSpacing: "-0.03em" }}>{show}</span>
-                    {has && <span style={{ ...ty.caption, color: sage }}>{unit}</span>}
+                    {has && <span style={{ ...ty.caption, color: soft }}>{unit}</span>}
                   </div>
                 </div>
-                <div style={{ ...ty.label, color: "#fff", marginTop: 12 }}>{m.label}</div>
-                <div style={{ ...ty.small, color: sage }}>{has ? (m.band ? m.band.label : "") : "No data"}</div>
+                <div style={{ ...ty.label, color: fg, marginTop: 12 }}>{m.label}</div>
+                <div style={{ ...ty.small, color: soft }}>{has ? (m.band ? m.band.label : "") : "No data"}</div>
               </div>
             );
           })}
@@ -2331,6 +2333,10 @@
         const hero = { fontFamily: SANS, fontSize: "min(42px, 10.4vw)", lineHeight: 1.1, letterSpacing: "-0.035em", margin: 0 };
         const TOOL_NAMES_DD = { senses: "5 Senses", mindfulness: "Mindfulness", "here-now": "Here & Now", reframing: "Reframing", "thought-check": "Thought Check", "zoom-out": "Zoom Out", "one-small-thing": "One Small Thing", "name-pattern": "Name the Pattern" };
         const note = (day.journal?.note || "").trim(), jtext = (day.journal?.text || "").trim();
+        // Past days show only what Oura recorded for that exact day.
+        const ouraRow = ouraSync?.connected ? (ouraSync.days || []).find(d => d.date === day.key) : null;
+        const rings = !ouraSync?.connected ? null : day.key === getTodayKey() ? physicalMetricsFor(composeHealth(ouraSync.days, day.key))
+          : ouraRow && (ouraRow.active_calories != null || ouraRow.sleep_hours != null || ouraRow.readiness_score != null) ? physicalMetricsFor(ouraRow) : null;
         const nothing = !day.mood && !day.affirmation && !day.journal && !day.commitment;
         return (
           <Shell key={view} background={ink} glow={360} flush>
@@ -2342,6 +2348,7 @@
             </div>
             <Sheet style={{ color: ink }}>
               {day.affirmation && <MantraCard text={day.affirmation} />}
+              {rings && <RingsCard plain metrics={rings} />}
               {(note || jtext) && (
                 <div style={{ background: bone, borderRadius: 36, padding: "26px 24px 28px", display: "flex", flexDirection: "column", gap: 24 }}>
                   {note && <div><p style={{ ...ty.smallMed, color: moss, marginBottom: 8 }}>What’s behind your feelings</p><p style={{ ...ty.readL, whiteSpace: "pre-wrap" }}>{note}</p></div>}
@@ -2744,7 +2751,7 @@
                 {affirmation && <MantraCard text={affirmation.text} />}
                 {move && <MoveCard move={move} />}
                 {commitment && <CommitmentCard commitment={commitment} />}
-                {metrics && <RingsCard metrics={metrics} />}
+                {metrics && <RingsCard plain metrics={metrics} />}
               </>
             );
           })()}
