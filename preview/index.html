@@ -146,8 +146,8 @@
         </div>
       );
     }
-    // Activity / Sleep / Readiness as marigold rings. `plain` sits straight on
-    // the white sheet (Home, past days); otherwise on a Forest card (check-in).
+    // Activity / Sleep / Readiness rings. `plain` is ink, straight on the white
+    // sheet (Home, past days); otherwise marigold on a Forest card (check-in).
     function RingsCard({ metrics, style, plain }) {
       const fg = plain ? ink : "#fff", soft = plain ? moss : sage;
       return (
@@ -164,7 +164,7 @@
                 <div style={{ position: "relative", width: "100%", maxWidth: 104, aspectRatio: "1" }}>
                   <svg viewBox="0 0 104 104" width="100%" height="100%" style={{ display: "block" }} aria-hidden="true">
                     <circle cx="52" cy="52" r="47" fill="none" stroke={plain ? "#E6EAE3" : pine} strokeWidth="8" />
-                    {has && <circle cx="52" cy="52" r="47" fill="none" stroke={warm} strokeWidth="8" strokeLinecap="round" strokeDasharray={`${(frac * C).toFixed(1)} ${C + 20}`} transform="rotate(-90 52 52)" />}
+                    {has && <circle cx="52" cy="52" r="47" fill="none" stroke={plain ? ink : warm} strokeWidth="8" strokeLinecap="round" strokeDasharray={`${(frac * C).toFixed(1)} ${C + 20}`} transform="rotate(-90 52 52)" />}
                   </svg>
                   <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: fg }}>
                     <span style={{ fontFamily: SANS, fontSize: 28, lineHeight: "30px", letterSpacing: "-0.03em" }}>{show}</span>
