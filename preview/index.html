@@ -68,12 +68,14 @@
     const AUTH_RETURN_ERROR = [window.location.search, window.location.hash].map(x => new URLSearchParams(x.replace(/^[?#]/, ''))).map(p => p.get('error_description') || p.get('error')).find(Boolean) || '';
 
     // ─── Redesign (Dec 2026): colours, type and shared pieces ─────────
-    // Matcha = mood/mind. Lime = physical data only, as lines and text on
-    // Forest, never as a fill. Coral = hard days and low moods only.
+    // Matcha = mood/mind. Marigold (warm) = anything physical: Oura data and
+    // movement. Coral = hard days and low moods only.
     const cream = "#FFFFFF", ink = "#12261A", moss = "#5A655C", sage = "#C3CFC0", bone = "#F2F4F0", sand = "#E6EAE3", shale = "#C3CFC0", darkCard = "#12261A";
-    const pine = "#2B4032", line = "#D5DBD2", matcha = "#B8C98E", matchaSoft = "#D3E4AC", mossTint = "#D8E3CF", lime = "#DDF26B", rust = "#F0835A", coralSoft = "#FBD3C2", tangerine = matcha, errorText = "#A8401F";
+    const pine = "#2B4032", line = "#D5DBD2", matcha = "#B8C98E", matchaSoft = "#D3E4AC", mossTint = "#D8E3CF", warm = "#FFB83D", rust = "#F0835A", coralSoft = "#FBD3C2", tangerine = matcha, errorText = "#A8401F";
     const SANS = "'Host Grotesk', -apple-system, system-ui, sans-serif", READ = "'Newsreader', Georgia, serif";
-    const GLOW = "radial-gradient(110% 100% at 100% 0%, #A9BB84 0%, rgba(150,168,120,0.78) 14%, rgba(124,143,101,0.46) 36%, rgba(90,108,76,0.18) 64%, rgba(18,38,26,0) 100%)";
+    // Brightest a little way down the right edge and dark at the very top, so it
+    // melts into Safari's solid status bar instead of being cut off by it.
+    const GLOW = "linear-gradient(to bottom, #12261A 0, rgba(18,38,26,0.93) 8px, rgba(18,38,26,0.72) 24px, rgba(18,38,26,0.42) 46px, rgba(18,38,26,0.16) 72px, rgba(18,38,26,0) 104px), radial-gradient(118% 92% at 104% 8%, rgba(169,187,132,0.95) 0%, rgba(152,170,121,0.74) 16%, rgba(124,143,101,0.46) 36%, rgba(90,108,76,0.2) 62%, rgba(18,38,26,0) 100%)";
     const ty = {
       title: { fontFamily: SANS, fontSize: 34, lineHeight: "38px", fontWeight: 400, letterSpacing: "-0.035em", margin: 0 },
       heading: { fontFamily: SANS, fontSize: 24, lineHeight: "30px", fontWeight: 400, letterSpacing: "-0.02em", margin: 0 },
@@ -144,7 +146,7 @@
         </div>
       );
     }
-    // Activity / Sleep / Readiness as lime rings on Forest.
+    // Activity / Sleep / Readiness as warm rings on Forest.
     function RingsCard({ metrics, style }) {
       return (
         <div style={{ background: ink, borderRadius: 36, padding: "24px 14px 22px", display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 6, ...style }}>
@@ -160,12 +162,15 @@
                 <div style={{ position: "relative", width: "100%", maxWidth: 104, aspectRatio: "1" }}>
                   <svg viewBox="0 0 104 104" width="100%" height="100%" style={{ display: "block" }} aria-hidden="true">
                     <circle cx="52" cy="52" r="47" fill="none" stroke={pine} strokeWidth="8" />
-                    {has && <circle cx="52" cy="52" r="47" fill="none" stroke={lime} strokeWidth="8" strokeLinecap="round" strokeDasharray={`${(frac * C).toFixed(1)} ${C + 20}`} transform="rotate(-90 52 52)" />}
+                    {has && <circle cx="52" cy="52" r="47" fill="none" stroke={warm} strokeWidth="8" strokeLinecap="round" strokeDasharray={`${(frac * C).toFixed(1)} ${C + 20}`} transform="rotate(-90 52 52)" />}
                   </svg>
-                  <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: SANS, fontSize: 28, letterSpacing: "-0.03em", color: "#fff" }}>{show}</div>
+                  <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "#fff" }}>
+                    <span style={{ fontFamily: SANS, fontSize: 28, lineHeight: "30px", letterSpacing: "-0.03em" }}>{show}</span>
+                    {has && <span style={{ ...ty.caption, color: sage }}>{unit}</span>}
+                  </div>
                 </div>
                 <div style={{ ...ty.label, color: "#fff", marginTop: 12 }}>{m.label}</div>
-                <div style={{ ...ty.small, color: sage }}>{has ? `${unit}${m.band ? `, ${m.band.label}` : ""}` : "No data"}</div>
+                <div style={{ ...ty.small, color: sage }}>{has ? (m.band ? m.band.label : "") : "No data"}</div>
               </div>
             );
           })}
@@ -181,7 +186,8 @@
       );
     }
     function Sheet({ children, style }) {
-      return <div style={{ flex: 1, background: "#fff", borderRadius: "40px 40px 0 0", margin: "0 -16px", padding: "16px 16px calc(40px + env(safe-area-inset-bottom))", display: "flex", flexDirection: "column", gap: 16, ...style }}>{children}</div>;
+      React.useEffect(() => { applyPageBg(); return () => setTimeout(applyPageBg, 0); }, []);
+      return <div data-sheet style={{ flex: 1, background: "#fff", borderRadius: "40px 40px 0 0", margin: "0 -16px", padding: "16px 16px calc(40px + env(safe-area-inset-bottom))", display: "flex", flexDirection: "column", gap: 16, ...style }}>{children}</div>;
     }
     function Logo({ width = 56, color = ink }) {
       return (
@@ -990,12 +996,12 @@
       );
     }
 
-    // Today's movement (from the check-in's Move step) — physical, so lime on Forest.
+    // Today's movement (from the check-in's Move step) — physical, so marigold.
     function MoveCard({ move, style, label = "Today’s movement" }) {
       return (
-        <div style={{ background: ink, borderRadius: 36, padding: "26px 24px 28px", ...style }}>
-          <div style={{ ...ty.smallMed, color: sage, marginBottom: 14 }}>{label}</div>
-          <p style={{ ...ty.readL, color: lime }}>{move}</p>
+        <div style={{ background: warm, color: ink, borderRadius: 36, padding: "26px 24px 28px", ...style }}>
+          <div style={{ ...ty.smallMed, marginBottom: 14 }}>{label}</div>
+          <p style={ty.readL}>{move}</p>
         </div>
       );
     }
@@ -1118,7 +1124,7 @@
       }
 
       return (
-        <div style={{ minHeight: '100dvh', background: `${GLOW}, ${ink}`, backgroundSize: "100% 480px, auto", backgroundRepeat: "no-repeat", backgroundColor: ink, color: "#fff", display: 'flex', flexDirection: 'column', padding: 'calc(24px + env(safe-area-inset-top)) 24px calc(40px + env(safe-area-inset-bottom))', boxSizing: 'border-box' }}>
+        <div style={{ minHeight: '100dvh', background: `${GLOW}, ${ink}`, backgroundSize: "100% 480px, 100% 480px", backgroundRepeat: "no-repeat", backgroundColor: ink, color: "#fff", display: 'flex', flexDirection: 'column', padding: 'calc(24px + env(safe-area-inset-top)) 24px calc(40px + env(safe-area-inset-bottom))', boxSizing: 'border-box' }}>
           <div style={{ flex: 1 }} />
           <Logo width={168} color="#fff" />
           <h1 style={{ fontFamily: SANS, fontSize: 42, lineHeight: "46px", fontWeight: 300, letterSpacing: "-0.035em", margin: "28px 0" }}>Your daily<br />check-in</h1>
@@ -2761,13 +2767,27 @@
     // Shown at the bottom of Profile, so it's easy to tell which version the phone is running.
     const APP_VERSION = "Dec 21, redesign preview";
 
+    // Colours Safari shows around the page. Dark pages with a white sheet need
+    // two: the top (status bar) stays Forest until the sheet slides under it,
+    // and the space past the end of the page is white to match the sheet.
     function applyPageBg() {
-      const bg = window.__fgBgOverride || window.__fgShellBg || cream;
-      if (document.documentElement.style.backgroundColor !== bg) document.documentElement.style.backgroundColor = bg;
-      if (document.body.style.backgroundColor !== bg) document.body.style.backgroundColor = bg;
+      const base = window.__fgBgOverride || window.__fgShellBg || cream;
+      let top = base, end = base;
+      const sheet = !window.__fgBgOverride && base === ink && document.querySelector('[data-sheet]');
+      if (sheet) {
+        const root = document.documentElement;
+        if (sheet.getBoundingClientRect().top <= 0) top = "#FFFFFF";
+        if (window.scrollY > 24 || root.scrollHeight <= window.innerHeight + 2) end = "#FFFFFF";
+      }
+      if (window.__fgBgKey === top + end) return;
+      window.__fgBgKey = top + end;
+      document.documentElement.style.backgroundColor = end;
+      document.body.style.backgroundColor = top;
       const meta = document.querySelector('meta[name="theme-color"]');
-      if (meta && meta.getAttribute('content') !== bg) meta.setAttribute('content', bg);
+      if (meta) meta.setAttribute('content', top);
     }
+    window.addEventListener('scroll', () => requestAnimationFrame(applyPageBg), { passive: true });
+    window.addEventListener('resize', () => requestAnimationFrame(applyPageBg));
 
     function Shell({ children, background, glow, flush }) {
       // iOS tints the status-bar area from the page's own background (html/body),
@@ -4456,7 +4476,7 @@
       );
     }
 
-    // Physical (Oura readiness) as a lime line over the day's mood as a dotted
+    // Physical (Oura readiness) as a warm line over the day's mood as a dotted
     // matcha line. Sits on Forest; scrolls sideways through the full history.
     function PhysicalEmotionalChartLarge({ days, height = 200, dayWidth = 44 }) {
       const { useRef, useEffect: useE } = React;
@@ -4474,9 +4494,9 @@
       return (
         <div ref={scrollRef} className="no-sb" style={{ overflowX: "auto", WebkitOverflowScrolling: "touch", scrollbarWidth: "none" }}>
           <svg width={W} height={height} style={{ display: "block" }} role="img" aria-label="Oura readiness and logged moods by day">
-            <defs><linearGradient id="pel-lime" x1="0" y1="0" x2="0" y2={H} gradientUnits="userSpaceOnUse"><stop offset="0.1" stopColor={lime} stopOpacity="0.3" /><stop offset="1" stopColor={lime} stopOpacity="0" /></linearGradient></defs>
-            {n > 1 && <path d={`${phys} L ${X(n - 1)} ${H} L ${X(0)} ${H} Z`} fill="url(#pel-lime)" />}
-            <path d={phys} fill="none" stroke={lime} strokeWidth="3" strokeLinecap="round" />
+            <defs><linearGradient id="pel-warm" x1="0" y1="0" x2="0" y2={H} gradientUnits="userSpaceOnUse"><stop offset="0.1" stopColor={warm} stopOpacity="0.3" /><stop offset="1" stopColor={warm} stopOpacity="0" /></linearGradient></defs>
+            {n > 1 && <path d={`${phys} L ${X(n - 1)} ${H} L ${X(0)} ${H} Z`} fill="url(#pel-warm)" />}
+            <path d={phys} fill="none" stroke={warm} strokeWidth="3" strokeLinecap="round" />
             <path d={emo} fill="none" stroke={matcha} strokeWidth="2.5" strokeDasharray="0.1 6.5" strokeLinecap="round" />
             {days.map((d, i) => (n - 1 - i) % every ? null : (
               <text key={d.date} x={X(i)} y={height - 8} textAnchor={i === n - 1 ? "end" : i === 0 ? "start" : "middle"} fontFamily={SANS} fontSize="13" fill={sage}>{d.date === today ? "Today" : new Date(d.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</text>
@@ -4488,7 +4508,7 @@
     function PhysicalLegend() {
       return (
         <div style={{ display: "flex", gap: 20, ...ty.smallMed, color: "#fff" }}>
-          <span style={{ display: "flex", alignItems: "center", gap: 8 }}><span style={{ width: 18, height: 3, borderRadius: 2, background: lime }} />Oura Ring</span>
+          <span style={{ display: "flex", alignItems: "center", gap: 8 }}><span style={{ width: 18, height: 3, borderRadius: 2, background: warm }} />Oura Ring</span>
           <span style={{ display: "flex", alignItems: "center", gap: 8 }}><span style={{ width: 18, borderTop: `3px dotted ${matcha}` }} />Logged moods</span>
         </div>
       );
@@ -5367,7 +5387,7 @@
             <defs>
               {/* Glow under the line: takes the line's own colour at every point, fading out downwards */}
               {glowStops.length > 1 && <linearGradient id={`${uid}-h`} gradientUnits="userSpaceOnUse" x1={points[0].x} y1="0" x2={lastPt.x} y2="0">{glowStops.map((g, i) => <stop key={i} offset={g.o} stopColor={g.c} />)}</linearGradient>}
-              <linearGradient id={`${uid}-f`} x1="0" y1="0" x2="0" y2="1"><stop offset="0.1" stopColor="#fff" stopOpacity="0.46" /><stop offset="0.6" stopColor="#fff" stopOpacity="0.44" /><stop offset="1" stopColor="#fff" stopOpacity="0" /></linearGradient>
+              <linearGradient id={`${uid}-f`} x1="0" y1="0" x2="0" y2="1"><stop offset="0.1" stopColor="#fff" stopOpacity="0.48" /><stop offset="0.45" stopColor="#fff" stopOpacity="0.42" /><stop offset="0.72" stopColor="#fff" stopOpacity="0.24" /><stop offset="1" stopColor="#fff" stopOpacity="0" /></linearGradient>
               <mask id={`${uid}-m`} maskUnits="userSpaceOnUse" x="0" y="0" width={totalW} height={SVG_H}><rect width={totalW} height={SVG_H} fill={`url(#${uid}-f)`} /></mask>
             </defs>
             {areaD && <path d={areaD} fill={`url(#${uid}-h)`} mask={`url(#${uid}-m)`} />}
