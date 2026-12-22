@@ -2792,7 +2792,7 @@
     // Page background + iOS status-bar tint. A full-screen overlay (the mantra
     // run-through) sets window.__fgBgOverride, which wins over the page's own colour.
     // Shown at the bottom of Profile, so it's easy to tell which version the phone is running.
-    const APP_VERSION = "Dec 21, redesign preview";
+    const APP_VERSION = "Dec 21, body chart preview";
 
     // Colours Safari shows around the page. Dark pages with a white sheet need
     // two: the top (status bar) stays Forest until the sheet slides under it,
@@ -4503,41 +4503,96 @@
       );
     }
 
-    // Physical (Oura readiness) as a matcha line over the day's mood as a dotted
-    // sage line. Sits on Forest; scrolls sideways through the full history.
-    function PhysicalEmotionalChartLarge({ days, height = 200, dayWidth = 44 }) {
-      const { useRef, useEffect: useE } = React;
-      const scrollRef = useRef(null);
-      const n = days ? days.length : 0;
-      useE(() => { const el = scrollRef.current; if (el) setTimeout(() => { el.scrollLeft = el.scrollWidth; }, 60); }, [n]);
-      if (!n) return null;
-      const PAD = 24, LABEL = 28, H = height - LABEL, PAD_Y = 14;
-      const vw = Math.min(window.innerWidth, 640) - 32, step = Math.max(dayWidth, n > 1 ? (vw - PAD * 2) / (n - 1) : 0);
-      const W = Math.max(vw, PAD * 2 + (n - 1) * step);
-      const X = i => PAD + i * step, Y = v => PAD_Y + (1 - Math.max(0, Math.min(1, v))) * (H - PAD_Y * 2);
-      // Runs edge to edge: held level past the first and last day.
-      const path = (f) => days.map((d, i) => { const x = X(i), y = Y(f(d)); if (!i) return `M 0 ${y.toFixed(1)} H ${x}`; const px = X(i - 1), py = Y(f(days[i - 1])), m = (px + x) / 2; return `C ${m} ${py.toFixed(1)} ${m} ${y.toFixed(1)} ${x} ${y.toFixed(1)}`; }).join(' ') + ` H ${W}`;
-      const phys = path(d => d.physical / 100), emo = path(d => (d.emotional + 2) / 4), today = getTodayKey();
-      const every = Math.max(1, Math.ceil(64 / step));
-      return (
-        <div ref={scrollRef} className="no-sb" style={{ overflowX: "auto", WebkitOverflowScrolling: "touch", scrollbarWidth: "none" }}>
-          <svg width={W} height={height} style={{ display: "block" }} role="img" aria-label="Oura readiness and logged moods by day">
-            <defs><linearGradient id="pel-phys" x1="0" y1="0" x2="0" y2={H} gradientUnits="userSpaceOnUse"><stop offset="0.15" stopColor={matcha} stopOpacity="0.5" /><stop offset="1" stopColor={matcha} stopOpacity="0" /></linearGradient></defs>
-            {n > 1 && <path d={`${phys} V ${H} H 0 Z`} fill="url(#pel-phys)" />}
-            <path d={phys} fill="none" stroke={matcha} strokeWidth="3" strokeLinecap="round" />
-            <path d={emo} fill="none" stroke={sage} strokeWidth="2.5" strokeDasharray="0.1 6.5" strokeLinecap="round" />
-            {days.map((d, i) => (n - 1 - i) % every ? null : (
-              <text key={d.date} x={X(i)} y={height - 8} textAnchor={i === n - 1 ? "end" : i === 0 ? "start" : "middle"} fontFamily={SANS} fontSize="13" fill={sage}>{d.date === today ? "Today" : new Date(d.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</text>
-            ))}
-          </svg>
-        </div>
-      );
+    // Sleep, activity and recovery against logged moods. One measure is in front
+    // (the one the insight talks about, or the one that tracks mood most closely);
+    // the other two sit behind it, faint. Tap a pill to bring another forward.
+    const BODY_MEASURES = [
+      { id: "sleep", label: "Sleep", get: d => d.sleep_hours, words: /\b(sleep\w*|slept|nights?|rest(ed)?|bed)\b/gi },
+      // Today's calories are still adding up, so they'd always look low.
+      { id: "activity", label: "Activity", get: (d, today) => d.date === today ? null : d.active_calories, words: /\b(activ\w*|steps?|walk\w*|mov(e|ed|ement|ing)|calories|exercis\w*)\b/gi },
+      { id: "recovery", label: "Recovery", get: d => d.readiness_score, words: /\b(readiness|recover\w*)\b/gi },
+    ];
+    const quantile = (list, t) => { const v = [...list].sort((p, q) => p - q), k = (v.length - 1) * t, f = Math.floor(k); return v.length ? v[f] + ((v[f + 1] ?? v[f]) - v[f]) * (k - f) : 0; };
+    // How closely two measures move together, 0 to 1 (needs at least 5 shared days).
+    function togetherness(pairs) {
+      const n = pairs.length;
+      if (n < 5) return 0;
+      const mx = pairs.reduce((t, p) => t + p[0], 0) / n, my = pairs.reduce((t, p) => t + p[1], 0) / n;
+      let xy = 0, xx = 0, yy = 0;
+      pairs.forEach(([x, y]) => { xy += (x - mx) * (y - my); xx += (x - mx) ** 2; yy += (y - my) ** 2; });
+      return xx && yy ? Math.abs(xy / Math.sqrt(xx * yy)) : 0;
     }
-    function PhysicalLegend() {
+    function BodyMoodChart({ ouraDays, moodDays, insight, height = 200, dayWidth = 36 }) {
+      const { useRef, useState: useS, useEffect: useE, useMemo: useM } = React;
+      const scrollRef = useRef(null);
+      const [picked, setPicked] = useS(null);
+      const today = getTodayKey();
+      const data = useM(() => {
+        const moodBy = {};
+        (moodDays || []).forEach(d => { moodBy[d.key] = d.score; });
+        const days = (ouraDays || []).filter(d => moodBy[d.date] !== undefined)
+          .map(d => ({ date: d.date, mood: moodBy[d.date], ...Object.fromEntries(BODY_MEASURES.map(b => [b.id, b.get(d, today) ?? null])) }))
+          .filter(d => BODY_MEASURES.some(b => d[b.id] !== null)).sort((p, q) => p.date < q.date ? -1 : 1);
+        const has = BODY_MEASURES.filter(b => days.filter(d => d[b.id] !== null).length >= 2).map(b => b.id);
+        const link = Object.fromEntries(has.map(id => [id, togetherness(days.filter(d => d[id] !== null).map(d => [d[id], d.mood]))]));
+        return { days, has, strongest: [...has].sort((p, q) => link[q] - link[p])[0] };
+      }, [ouraDays, moodDays]);
+      const { days, has, strongest } = data, n = days.length;
+      // Match the words: whichever measure the insight mentions most.
+      const named = useM(() => {
+        const hits = BODY_MEASURES.filter(b => has.includes(b.id)).map(b => [b.id, ((insight || "").match(b.words) || []).length]).filter(h => h[1]).sort((p, q) => q[1] - p[1]);
+        return hits.length && (hits.length === 1 || hits[0][1] > hits[1][1]) ? hits[0][0] : null;
+      }, [insight, has.join()]);
+      const front = picked && has.includes(picked) ? picked : named || strongest;
+      useE(() => { const el = scrollRef.current; if (el) el.scrollLeft = el.scrollWidth; }, [n]);
+      if (n < 2 || !front) return null;
+
+      const PAD = 24, LABEL = 28, H = height - LABEL, TOP = 16, BOTTOM = H * 0.8;
+      const vw = Math.min(window.innerWidth, 640) - 32, step = Math.max(dayWidth, (vw - PAD * 2) / (n - 1)), W = Math.max(vw, PAD * 2 + (n - 1) * step);
+      const X = i => PAD + i * step;
+      // Each line uses its own usual range, so ups and downs can be compared.
+      const series = (id) => {
+        const pts = days.map((d, i) => [i, d[id]]).filter(p => p[1] !== null), v = pts.map(p => p[1]);
+        let lo = quantile(v, 0.05), hi = quantile(v, 0.95);
+        if (hi - lo < 1e-6) { lo -= 1; hi += 1; }
+        return pts.map(([i, y]) => [X(i), BOTTOM - (BOTTOM - TOP) * Math.max(-0.06, Math.min(1.06, (y - lo) / (hi - lo)))]);
+      };
+      const path = (pts) => pts.map(([x, y], k) => { if (!k) return `M 0 ${y.toFixed(1)} H ${x}`; const [px, py] = pts[k - 1], c = (px + x) / 2; return `C ${c} ${py.toFixed(1)} ${c} ${y.toFixed(1)} ${x} ${y.toFixed(1)}`; }).join(" ") + ` H ${W}`;
+      const lead = path(series(front));
+      // Days in your lowest third for both this measure and mood.
+      const lowBody = quantile(days.map(d => d[front]).filter(v => v !== null), 1 / 3), lowMood = quantile(days.map(d => d.mood), 1 / 3);
+      const bothLow = days.map((d, i) => d[front] !== null && d[front] <= lowBody && d.mood <= lowMood ? i : -1).filter(i => i >= 0);
+      const every = Math.max(1, Math.ceil(64 / step)), name = BODY_MEASURES.find(b => b.id === front).label;
       return (
-        <div style={{ display: "flex", gap: 20, ...ty.smallMed, color: "#fff" }}>
-          <span style={{ display: "flex", alignItems: "center", gap: 8 }}><span style={{ width: 18, height: 3, borderRadius: 2, background: matcha }} />Oura Ring</span>
-          <span style={{ display: "flex", alignItems: "center", gap: 8 }}><span style={{ width: 18, borderTop: `3px dotted ${sage}` }} />Logged moods</span>
+        <div>
+          <div role="group" aria-label="Compare your moods with" style={{ display: "flex", gap: 6, padding: "4px 16px 14px" }}>
+            {BODY_MEASURES.filter(b => has.includes(b.id)).map(b => (
+              <button key={b.id} aria-pressed={b.id === front} onClick={() => setPicked(b.id)}
+                style={{ flex: 1, height: 44, borderRadius: 22, border: "none", padding: 0, ...ty.smallMed, background: b.id === front ? matcha : pine, color: b.id === front ? ink : "#fff", transition: "background .2s, color .2s" }}>{b.label}</button>
+            ))}
+          </div>
+          <div ref={scrollRef} data-no-swipe-back className="no-sb" style={{ overflowX: "auto", WebkitOverflowScrolling: "touch", scrollbarWidth: "none" }}>
+            <svg width={W} height={height} style={{ display: "block" }} role="img" aria-label={`${name} and logged moods by day. Both were low on ${bothLow.length} of ${n} days.`}>
+              <defs>
+                {/* Same language as the Home chart: the line warms to coral where both were low */}
+                <linearGradient id={`bm-c${height}`} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={W} y2="0">{days.map((d, i) => <stop key={d.date} offset={(X(i) / W).toFixed(4)} stopColor={bothLow.includes(i) ? rust : matcha} />)}</linearGradient>
+                <linearGradient id={`bm-f${height}`} x1="0" y1="0" x2="0" y2="1"><stop offset="0.1" stopColor="#fff" stopOpacity="0.42" /><stop offset="0.55" stopColor="#fff" stopOpacity="0.26" /><stop offset="1" stopColor="#fff" stopOpacity="0" /></linearGradient>
+                <mask id={`bm-m${height}`} maskUnits="userSpaceOnUse" x="0" y="0" width={W} height={H}><rect width={W} height={H} fill={`url(#bm-f${height})`} /></mask>
+              </defs>
+              <path d={`${lead} V ${H} H 0 Z`} fill={`url(#bm-c${height})`} mask={`url(#bm-m${height})`} />
+              {has.filter(id => id !== front).map(id => <path key={id} d={path(series(id))} fill="none" stroke="#fff" strokeOpacity="0.22" strokeWidth="1.5" />)}
+              <path d={path(series("mood"))} fill="none" stroke="#fff" strokeWidth="2.5" strokeDasharray="0.1 6.5" strokeLinecap="round" />
+              <path d={lead} fill="none" stroke={`url(#bm-c${height})`} strokeWidth="3.5" strokeLinecap="round" />
+              {days.map((d, i) => (n - 1 - i) % every ? null : (
+                <text key={d.date} x={X(i)} y={height - 8} textAnchor={i === n - 1 ? "end" : i === 0 ? "start" : "middle"} fontFamily={SANS} fontSize="13" fill={sage}>{d.date === today ? "Today" : new Date(d.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</text>
+              ))}
+            </svg>
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 18px", padding: "10px 24px 0", ...ty.smallMed, color: "#fff" }}>
+            <span style={{ display: "flex", alignItems: "center", gap: 8 }}><span style={{ width: 18, height: 3, borderRadius: 2, background: matcha }} />{name}</span>
+            <span style={{ display: "flex", alignItems: "center", gap: 8 }}><span style={{ width: 18, borderTop: "3px dotted #fff" }} />Moods</span>
+            {bothLow.length > 0 && <span style={{ display: "flex", alignItems: "center", gap: 8 }}><span style={{ width: 18, height: 3, borderRadius: 2, background: rust }} />Both low</span>}
+          </div>
         </div>
       );
     }
@@ -4553,6 +4608,9 @@
       const [ouraConnecting, setOuraConnecting] = useS(false);
       const [disconnecting, setDisconnecting] = useS(false);
       const [longAnalysis, setLongAnalysis] = useS(null);
+      // The Profile tile's insight, so both charts put the same measure in front.
+      const [coachText, setCoachText] = useS(null);
+      useE(() => { let off = false; storageGet('settings:physical_coach_v1').then(c => { if (!off && c?.text) setCoachText(c.text); }).catch(() => {}); return () => { off = true; }; }, []);
 
       useE(() => { if (!ouraSync) onPullOura && onPullOura(); }, [ouraSync]);
 
@@ -4623,8 +4681,7 @@
           <PageTitle a="Physical and emotional health" />
           {ouraConnected === true && pairedScoreDays.length >= 2 ? (
             <div style={{ background: ink, borderRadius: 36, overflow: "hidden", padding: "20px 0 24px" }}>
-              <PhysicalEmotionalChartLarge days={pairedScoreDays} height={230} />
-              <div style={{ padding: "12px 24px 0" }}><PhysicalLegend /></div>
+              <BodyMoodChart ouraDays={ouraDays} moodDays={moodScoreDays} insight={coachText} height={240} dayWidth={44} />
             </div>
           ) : (
             <p style={{ ...ty.body, color: moss, background: bone, borderRadius: 28, padding: "20px 22px" }}>{ouraConnected === true ? "Not enough overlapping days yet to chart." : "Connect a physical health source below to see this chart."}</p>
@@ -4892,7 +4949,7 @@
                 <p style={ty.read}>{ouraConnected === true ? physText : "Sync your Oura Ring to see how your physical health and emotional health are working together."}</p>
               </div>
               {ouraConnected === true && (pairedScoreDays.length >= 2
-                ? <><div data-no-swipe-back><PhysicalEmotionalChartLarge days={pairedScoreDays} height={200} dayWidth={36} /></div><div style={{ padding: "10px 24px 22px" }}><PhysicalLegend /></div></>
+                ? <div style={{ paddingBottom: 22 }}><BodyMoodChart ouraDays={ouraDays} moodDays={moodScoreDays} insight={physicalTrend} height={200} dayWidth={36} /></div>
                 : <p style={{ ...ty.small, color: sage, padding: "0 24px 20px" }}>Not enough overlapping days yet to chart.</p>)}
               <div style={{ padding: "0 16px" }}>
                 {ouraConnected === true
