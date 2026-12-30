@@ -425,10 +425,12 @@
     }
 
     // ─── Helpers ──────────────────────────────────────────────────────
-    function getTodayKey() {
-      const d = new Date();
+    // A date as YYYY-MM-DD in the phone's own time zone. (toISOString() is UTC, which
+    // shifts the day: a day behind at midnight in Europe, a day ahead at night in the US.)
+    function localDayKey(d) {
       return [d.getFullYear(), String(d.getMonth()+1).padStart(2,'0'), String(d.getDate()).padStart(2,'0')].join('-');
     }
+    function getTodayKey() { return localDayKey(new Date()); }
     const DAILY_REFRESH_HOUR = 4; // Don't auto-generate new daily content before 4am local time
     function getWeekNumber(date) {
       const d = new Date(date);
@@ -458,7 +460,7 @@
       for (let i = 1; i <= 4; i++) {
         const d = new Date(today);
         d.setDate(d.getDate() - i);
-        const key = d.toISOString().split("T")[0];
+        const key = localDayKey(d);
         const entry = await storageGet(`journal:${key}`);
         if (!entry) {
           activeDate = d;
@@ -466,8 +468,8 @@
           break;
         }
       }
-      const key = activeDate.toISOString().split("T")[0];
-      const isToday = key === today.toISOString().split("T")[0];
+      const key = localDayKey(activeDate);
+      const isToday = key === localDayKey(today);
       // An insight queued with "Explore" becomes the prompt on the next day you
       // check in (any day after you tapped it), however many days later that is.
       let override = null;
@@ -1208,6 +1210,7 @@
       const [selectedDay, setSelectedDay] = useState(null);
       const [todayMoods, setTodayMoods] = useState([]);
       const [moodSaved, setMoodSaved] = useState(false);
+      const openedDayRef = React.useRef(getTodayKey()); // the day this session was loaded for
       const [moodMoreOpen, setMoodMoreOpen] = useState(false);
       const [moodCounts, setMoodCounts] = useState({});
       const [moodOrder, setMoodOrder] = useState({ top: MOODS, extra: EXTRA_MOODS });
@@ -1396,7 +1399,7 @@
 
         // Check if a journal prompt was queued from an insight (for tomorrow)
         const tomorrowD = new Date(); tomorrowD.setDate(tomorrowD.getDate() + 1);
-        const tomorrowK = tomorrowD.toISOString().split('T')[0];
+        const tomorrowK = localDayKey(tomorrowD);
         const dismissedP = await storageGet('settings:insight_prompt_dismissed');
         if (dismissedP?.prompt) setInsightPromptDismissed(dismissedP.prompt);
         const queued = await storageGet('settings:insight_journal_queued');
@@ -1430,7 +1433,7 @@
         let cur = new Date();
         cur.setHours(0,0,0,0);
         for (let i = 0; i < 365; i++) {
-          const key = cur.toISOString().split("T")[0];
+          const key = localDayKey(cur);
           if (dates.includes(key)) { count++; cur.setDate(cur.getDate() - 1); }
           else if (i === 0) { cur.setDate(cur.getDate() - 1); continue; }
           else break;
@@ -1773,8 +1776,20 @@
       useEffect(() => {
         if (!authUser) return;
         let hiddenAt = null;
+        syncReminderTimeZone();
+        // A new day (past midnight, or a new time zone) starts Home fresh, so
+        // yesterday's moods never show as today's. Only on Home, so a check-in
+        // that's still being written is never interrupted.
+        const freshDay = () => {
+          if (view !== "home" || openedDayRef.current === getTodayKey()) return false;
+          window.location.reload();
+          return true;
+        };
+        if (freshDay()) return;
         const onVis = () => {
           if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+          syncReminderTimeZone();
+          if (freshDay()) return;
           if (hiddenAt && Date.now() - hiddenAt >= 5 * 60 * 1000) {
             loadHistoryCalendar(); // insight only changes if the day has reset
           }
@@ -1782,7 +1797,7 @@
         };
         document.addEventListener('visibilitychange', onVis);
         return () => document.removeEventListener('visibilitychange', onVis);
-      }, [authUser]);
+      }, [authUser, view]);
 
       async function openTool(id) {
         const newCounts = { ...toolCounts, [id]: (toolCounts[id] || 0) + 1 };
@@ -2006,7 +2021,7 @@
       async function loadHistoryCalendar({ skipInsight = false } = {}) {
         const startDate = new Date();
         startDate.setDate(startDate.getDate() - 89);
-        const startKey = startDate.toISOString().split("T")[0];
+        const startKey = localDayKey(startDate);
 
         const [jRows, mRows, aRows, iRows, eRows, nRows, rRows, cRows, mvRows] = await Promise.all([
           sbList('journal_entries', 'date_key,body,prompt,saved_at', `date_key=gte.${startKey}`),
@@ -2028,7 +2043,7 @@
           .then(r => r.ok ? r.json() : null)
           .then(rows => {
             if (!Array.isArray(rows)) return;
-            const todayKey = new Date().toISOString().split("T")[0];
+            const todayKey = getTodayKey();
             const all = [];
             rows.forEach(r => {
               if (!r.date_key || r.date_key > todayKey) return;
@@ -2056,7 +2071,7 @@
           const d = new Date();
           d.setDate(d.getDate() - i);
           d.setHours(0, 0, 0, 0);
-          const key = d.toISOString().split("T")[0];
+          const key = localDayKey(d);
           const jRow = jMap[key];
           const mRow = mMap[key];
           const aRow = aMap[key];
@@ -2536,7 +2551,7 @@
         function extractThemes(days, n = 7, cutoffDays = 14) {
           // days: [{key, text}]
           const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - cutoffDays);
-          const cutoffStr = cutoff.toISOString().split('T')[0];
+          const cutoffStr = localDayKey(cutoff);
           const freq = {}, lastSeen = {};
           days.forEach(({ key, text }) => {
             const words = String(text).toLowerCase().replace(/[^a-z\s]/g,' ').split(/\s+/).filter(w => w.length > 3 && !THEME_STOP.has(w));
@@ -2792,7 +2807,7 @@
     // Page background + iOS status-bar tint. A full-screen overlay (the mantra
     // run-through) sets window.__fgBgOverride, which wins over the page's own colour.
     // Shown at the bottom of Profile, so it's easy to tell which version the phone is running.
-    const APP_VERSION = "Dec 21, body chart preview";
+    const APP_VERSION = "Dec 30, body chart preview";
 
     // Colours Safari shows around the page. Dark pages with a white sheet need
     // two: the top (status bar) stays Forest until the sheet slides under it,
@@ -5714,6 +5729,19 @@
     }
 
     const fmtClock = (t) => { const [h, m] = String(t).split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m || 0).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+
+    // Reminder times follow the phone's time zone. When it changes (travelling),
+    // tell the server, or reminders keep arriving on the old zone's clock.
+    async function syncReminderTimeZone() {
+      try {
+        const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        if (!tz || localStorage.getItem('fg_reminder_tz') === tz) return;
+        const sub = await getPushSub();
+        if (!sub) return;
+        const { error } = await supabaseClient.from('push_subscriptions').update({ tz }).eq('endpoint', sub.endpoint);
+        if (!error) localStorage.setItem('fg_reminder_tz', tz);
+      } catch {}
+    }
 
     // ── Profile tile: summary + "Update notifications" ──
     function NotificationsCard({ onOpen }) {
